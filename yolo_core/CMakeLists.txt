@@ -48,6 +48,14 @@ target_link_libraries(yolo_core
 target_include_directories(yolo_core PUBLIC
   $<BUILD_INTERFACE:${OpenCV_INCLUDE_DIRS}>)
 
+if(MSVC)
+  # delay-load（INTERFACE 传播给宿主扩展包与独立工程）：进程启动时不加载
+  # openvino.dll，第一次调用 OpenVINO 算子才按 PATH 去找。
+  # 静态库自身不产生导入表，/DELAYLOAD 必须在链接最终 exe/dll 时生效。
+  target_link_options(yolo_core INTERFACE "/DELAYLOAD:openvino.dll")
+  target_link_libraries(yolo_core INTERFACE delayimp)
+endif()
+
 #=============================================================================
 #  hdict_core：HALCON-free 字典容器（C 接口的字典句柄 = hdict 的 DictPtr）
 #    ① 宿主包（Halcon_SoftwarePackage）构建：直接用包内的 hdict_core 目标（同一份实现，

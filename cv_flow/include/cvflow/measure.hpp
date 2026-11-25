@@ -48,5 +48,46 @@ bool measure_pos(const std::uint8_t* gray, int width, int height,
                      double threshold, int transition,
                      MeasureResult& out);
 
-} // namespace cvflow
+/*===========================================================================
+ * 圆周边缘测量：均分圆弧 → 逐点 measure_pos → 每点取离圆心最远的边缘
+ *
+ * 均分点（i = 0..num_points-1）：
+ *   theta_i = angle_start + i * (angle_extent / num_points)
+ *   cx = center_col + radius * cos(theta_i)
+ *   cy = center_row + radius * sin(theta_i)
+ * 以 (cx, cy) 为测量矩形中心、theta_i 为主轴方向（径向朝外）调用 measure_pos；
+ * 一点命中多条边缘时只保留离圆心最远的那条（等价于沿主轴 t 最大）。
+ *
+ * 参数：
+ *   center_col/center_row  圆心（列, 行）——与 measure_pos 的 (column, row) 同序
+ *   radius                 圆周半径（像素，>0）
+ *   num_points             均分点数（>0）；整圆时首尾不重复
+ *   angle_start/angle_extent  起始角与张角（弧度）；extent 可为负（顺时针），
+ *                           ==0 视为参数非法
+ *   length1/length2/sigma/threshold/transition  原样透传给 measure_pos
+ *
+ * 输出：row/col/amplitude/angle 四组等长向量，按 theta_i 递增排列；
+ *       某点未测到边缘则跳过（因此长度可能小于 num_points）。
+ *
+ * 返回 false 仅表示参数非法（空图、radius<=0、num_points<1、angle_extent==0、
+ * sigma<=0、length1<1、尺寸不足），"部分点无边缘"不算失败。
+ *
+ * 注意：length1 是径向半长；length1 >= radius 时测量矩形会越过圆心，
+ *       可能把对侧边缘当成"最远"结果（调用方需自行控制）。
+ *=========================================================================*/
+struct CircleMeasureResult {
+    std::vector<double> row;
+    std::vector<double> col;
+    std::vector<double> amplitude;   // 所选边缘的振幅（带符号，语义同 MeasureResult）
+    std::vector<double> angle;       // 该点的圆周角 theta_i（弧度）
+};
 
+bool circle_measure_pos(const std::uint8_t* gray, int width, int height,
+                        double center_col, double center_row, double radius,
+                        int num_points,
+                        double angle_start, double angle_extent,
+                        double length1, double length2, double sigma,
+                        double threshold, int transition,
+                        CircleMeasureResult& out);
+
+} // namespace cvflow

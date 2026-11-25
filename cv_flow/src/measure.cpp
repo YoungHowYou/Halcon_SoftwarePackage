@@ -184,5 +184,66 @@ bool measure_pos(const std::uint8_t* gray, int width, int height,
     return true;
 }
 
+/*=============================================================================
+ * 圆周边缘测量：均分圆弧 → 逐点 measure_pos → 每点取离圆心最远的边缘
+ *===========================================================================*/
+bool circle_measure_pos(const std::uint8_t* gray, int width, int height,
+                        double center_col, double center_row, double radius,
+                        int num_points,
+                        double angle_start, double angle_extent,
+                        double length1, double length2, double sigma,
+                        double threshold, int transition,
+                        CircleMeasureResult& out)
+{
+    out.row.clear();
+    out.col.clear();
+    out.amplitude.clear();
+    out.angle.clear();
+
+    if (!gray || width < 2 || height < 2) return false;
+    if (radius <= 0.0) return false;
+    if (num_points < 1) return false;
+    if (angle_extent == 0.0) return false;
+    if (sigma <= 0.0 || length1 < 1.0) return false;
+
+    // 每点独立测量：只读共享 gray、只写自己的槽位，按 i 并行位级等价。
+    const double step = angle_extent / (double)num_points;
+    std::vector<MeasureResult> per((size_t)num_points);
+
+    try {
+        cvflow::par::parallel_for(num_points, 32, [&](int i) {
+            const double th = angle_start + (double)i * step;
+            const double cx = center_col + radius * std::cos(th);
+            const double cy = center_row + radius * std::sin(th);
+            measure_pos(gray, width, height, cx, cy, th,
+                        length1, length2, sigma, threshold, transition,
+                        per[(size_t)i]);
+        });
+    } catch (...) {
+        return false;
+    }
+
+    for (int i = 0; i < num_points; ++i) {
+        const MeasureResult& m = per[(size_t)i];
+        if (m.row.empty()) continue;
+
+        // 取离圆心最远的一条边缘（比较平方距，省开方）
+        size_t best = 0;
+        double best_d2 = -1.0;
+        for (size_t k = 0; k < m.row.size(); ++k) {
+            const double dx = m.col[k] - center_col;
+            const double dy = m.row[k] - center_row;
+            const double d2 = dx * dx + dy * dy;
+            if (d2 > best_d2) { best_d2 = d2; best = k; }
+        }
+
+        out.row.push_back(m.row[best]);
+        out.col.push_back(m.col[best]);
+        out.amplitude.push_back(m.amplitude[best]);
+        out.angle.push_back(angle_start + (double)i * step);
+    }
+
+    return true;
+}
 } // namespace cvflow
 

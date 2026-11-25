@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+<procedure name="main">
+<interface/>
+<body>
+<l>read_image (Image, 'printer_chip/printer_chip_01')</l>
+<l>get_image_size (Image, W, H)</l>
+<l>* ===== 1. dsize 模式：Width/Height 直接指定输出尺寸 =====</l>
+<l>cv_resize (Image, Img1, 320, 240, 0, 0, 'linear')</l>
+<l>get_image_size (Img1, W1, H1)</l>
+<l>if (W1 != 320 or H1 != 240)</l>
+<l>  throw ('cv_resize dsize mode wrong size: ' + W1 + 'x' + H1)</l>
+<l>endif</l>
+<l>* ===== 2. fx/fy 模式 + area 缩小：均值应接近原图 =====</l>
+<l>cv_resize (Image, Img2, 0, 0, 0.5, 0.5, 'area')</l>
+<l>get_image_size (Img2, W2, H2)</l>
+<l>if (W2 != round(W * 0.5) or H2 != round(H * 0.5))</l>
+<l>  throw ('cv_resize fx/fy mode wrong size: ' + W2 + 'x' + H2)</l>
+<l>endif</l>
+<l>intensity (Image, Image, Mean0, Dev0)</l>
+<l>intensity (Img2, Img2, Mean1, Dev1)</l>
+<l>if (abs(Mean1 - Mean0) > 2.0)</l>
+<l>  throw ('cv_resize area downscale mean drift: ' + Mean0 + ' -> ' + Mean1)</l>
+<l>endif</l>
+<l>* ===== 3. nearest 放大 2 倍；整数枚举 0=INTER_NEAREST 同样接受 =====</l>
+<l>cv_resize (Image, Img3, 0, 0, 2.0, 2.0, 0)</l>
+<l>get_image_size (Img3, W3, H3)</l>
+<l>if (W3 != 2 * W or H3 != 2 * H)</l>
+<l>  throw ('cv_resize nearest upscale wrong size: ' + W3 + 'x' + H3)</l>
+<l>endif</l>
+<l>* ===== 4. uint2 / real 类型 + cubic / lanczos4 =====</l>
+<l>convert_image_type (Image, ImageU2, 'uint2')</l>
+<l>cv_resize (ImageU2, ImgU2, 160, 120, 0, 0, 'cubic')</l>
+<l>get_image_size (ImgU2, WU, HU)</l>
+<l>if (WU != 160 or HU != 120)</l>
+<l>  throw ('cv_resize uint2 wrong size: ' + WU + 'x' + HU)</l>
+<l>endif</l>
+<l>convert_image_type (Image, ImageR, 'real')</l>
+<l>cv_resize (ImageR, ImgR, 0, 0, 1.5, 1.5, 'lanczos4')</l>
+<l>get_image_size (ImgR, W4, H4)</l>
+<l>if (W4 != round(W * 1.5) or H4 != round(H * 1.5))</l>
+<l>  throw ('cv_resize real lanczos4 wrong size: ' + W4 + 'x' + H4)</l>
+<l>endif</l>
+<l>* ===== 5. 错误路径：dsize 与 fx/fy 全 0 应报 30001（本行若被静默跳过则前面断言失效，用 -P 检查） =====</l>
+<l>* cv_resize (Image, ImgBad, 0, 0, 0, 0, 'linear')</l>
+</body>
+</procedure>
+</hdevelop>

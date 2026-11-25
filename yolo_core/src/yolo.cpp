@@ -12,6 +12,83 @@
 
 namespace yolo {
 
+namespace {
+
+/* 复刻 cv::dnn::blobFromImage(image, blob, scale, size, mean, swapRB = true,
+ *                             crop = false, ddepth = CV_32F)
+ * 本工程只用到"整图拉伸 resize + 逐通道 (x - mean) * scale + 换 RB + HWC→CHW"这一条路径。
+ * 自己实现是为了让 OpenCV 的 dnn 模块（依赖 protobuf）可以关掉：
+ * OpenCV 4.5.1 的 dnn 用的是旧版 protobuf API，与当前 vcpkg baseline 的 protobuf 6.x 冲突。 */
+cv::Mat BlobFromImage(const cv::Mat& image, double scale, const cv::Size& size,
+                      const cv::Scalar& mean, bool swap_rb)
+{
+    cv::Mat bgr = image;
+    if (bgr.channels() == 1) {
+        cv::cvtColor(bgr, bgr, cv::COLOR_GRAY2BGR);
+    } else if (bgr.channels() == 4) {
+        cv::cvtColor(bgr, bgr, cv::COLOR_BGRA2BGR);
+    }
+
+    cv::Mat resized;
+    cv::resize(bgr, resized, size, 0, 0, cv::INTER_LINEAR);   // crop = false
+
+    cv::Mat f32;
+    resized.convertTo(f32, CV_32F);
+
+    std::vector<cv::Mat> planes;
+    cv::split(f32, planes);
+    if (swap_rb) std::swap(planes[0], planes[2]);
+
+    int sizes[4] = {1, 3, size.height, size.width};
+    cv::Mat blob(4, sizes, CV_32F);
+    for (int c = 0; c < 3; ++c) {
+        cv::Mat plane = planes[c];
+        if (mean[c] != 0.0) plane = plane - mean[c];
+        plane *= scale;
+        plane.copyTo(cv::Mat(size.height, size.width, CV_32F, blob.ptr<float>(0, c)));
+    }
+    return blob;
+}
+
+/* 复刻 cv::dnn::NMSBoxes(boxes, scores, score_threshold, nms_threshold, indices)
+ * （默认 eta = 1、top_k = 0：按分数降序，贪心抑制 IoU > nms_threshold 的框） */
+void NMSBoxes(const std::vector<cv::Rect>& boxes, const std::vector<float>& scores,
+              float score_threshold, float nms_threshold, std::vector<int>& indices)
+{
+    indices.clear();
+    std::vector<int> order;
+    order.reserve(boxes.size());
+    for (int i = 0; i < static_cast<int>(boxes.size()); ++i) {
+        if (scores[i] >= score_threshold) order.push_back(i);
+    }
+    std::stable_sort(order.begin(), order.end(),
+                     [&scores](int a, int b) { return scores[a] > scores[b]; });
+
+    for (int i : order) {
+        const cv::Rect& box = boxes[i];
+        const double    area = static_cast<double>(box.width) * box.height;
+        bool            keep = true;
+        for (int j : indices) {
+            const cv::Rect& ref = boxes[j];
+            const double ix = std::min(box.x + box.width, ref.x + ref.width) -
+                              std::max(box.x, ref.x);
+            const double iy = std::min(box.y + box.height, ref.y + ref.height) -
+                              std::max(box.y, ref.y);
+            if (ix <= 0.0 || iy <= 0.0) continue;
+            const double inter   = ix * iy;
+            const double refArea = static_cast<double>(ref.width) * ref.height;
+            const double uni     = area + refArea - inter;
+            if (uni > 0.0 && inter / uni > nms_threshold) {
+                keep = false;
+                break;
+            }
+        }
+        if (keep) indices.push_back(i);
+    }
+}
+
+} // namespace
+
 bool Model::load(const std::string& xml_path, const std::string& device, std::string& err)
 {
     try {
@@ -47,10 +124,8 @@ bool Model::load(const std::string& xml_path, const std::string& device, std::st
 bool Model::infer_raw(const cv::Mat& image, ov::Tensor& output, std::string* err)
 {
     try {
-        cv::Mat blob;
-        cv::dnn::blobFromImage(image, blob, 1.0 / 255.0,
-                               cv::Size(input_w_, input_h_), cv::Scalar(0, 0, 0),
-                               true, false, CV_32F);
+        cv::Mat blob = BlobFromImage(image, 1.0 / 255.0,
+                                     cv::Size(input_w_, input_h_), cv::Scalar(0, 0, 0), true);
 
         ov::Tensor input_tensor = infer_request_.get_input_tensor();
         std::memcpy(input_tensor.data<float>(), blob.ptr<float>(), blob.total() * sizeof(float));
@@ -74,10 +149,8 @@ bool Model::infer_yolo_seg(const cv::Mat& input_image,
                            std::string* err)
 {
     try {
-        cv::Mat blob;
-        cv::dnn::blobFromImage(input_image, blob, 1.0 / 255.0,
-                               cv::Size(input_w_, input_h_), cv::Scalar(0, 0, 0),
-                               true, false, CV_32F);
+        cv::Mat blob = BlobFromImage(input_image, 1.0 / 255.0,
+                                     cv::Size(input_w_, input_h_), cv::Scalar(0, 0, 0), true);
 
         ov::Tensor input_tensor = infer_request_.get_input_tensor();
         std::memcpy(input_tensor.data<float>(), blob.ptr<float>(), blob.total() * sizeof(float));
@@ -111,7 +184,7 @@ static void applyNMS(std::vector<Detection>& results, float nms_thresh)
         confidences.push_back(r.conf);
         boxes.push_back(r.box);
     }
-    cv::dnn::NMSBoxes(boxes, confidences, 0.0f, nms_thresh, indices);
+    NMSBoxes(boxes, confidences, 0.0f, nms_thresh, indices);
 
     std::vector<Detection> kept;
     kept.reserve(indices.size());

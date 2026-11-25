@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" cs="00000000" name="cv_plane_fit_multi_demo.hdev" version="24.11.3">
+<procedure name="main">
+<body>
+<c> * cv_plane_fit_multi 例程：顺序多平面提取（sequential RANSAC）</c>
+<c> * 合成三块 20x20 的平面 patch（真值 a=0.10, b=-0.05，z 台阶 0/1/2），验证提取 3 个平面。</c>
+<l>X := []</l>
+<l>Y := []</l>
+<l>Z := []</l>
+<l>for K := 0 to 2 by 1</l>
+<l>    X0 := [0, 6, 3][K]</l>
+<l>    Y0 := [0, 0, 6][K]</l>
+<l>    Z0 := [0, 1, 2][K]</l>
+<l>    for I := 0 to 19 by 1</l>
+<l>        for J := 0 to 19 by 1</l>
+<l>            X := [X, X0 + I * 0.1]</l>
+<l>            Y := [Y, Y0 + J * 0.1]</l>
+<l>            Z := [Z, 0.10 * (X0 + I * 0.1) - 0.05 * (Y0 + J * 0.1) + 2.0 + Z0]</l>
+<l>        endfor</l>
+<l>    endfor</l>
+<l>endfor</l>
+<l>cv_plane_fit_multi (X, Y, Z, 0.02, 2000, 0.99, 0, 1, 2654435769, 3, 0.05, A, B, C, InlierCount, NumPlanes)</l>
+<c> * 应提取 3 个平面</c>
+<l>if (NumPlanes != 3)</l>
+<l>    throw('expected 3 planes')</l>
+<l>endif</l>
+<c> * 斜率校验</c>
+<l>if (max(abs(A - 0.10)) &gt; 0.01)</l>
+<l>    throw('A out of tolerance')</l>
+<l>endif</l>
+<l>if (max(abs(B + 0.05)) &gt; 0.01)</l>
+<l>    throw('B out of tolerance')</l>
+<l>endif</l>
+<c> * 截距排序后相邻差应为 1.0（台阶）</c>
+<l>Csorted := sort(C)</l>
+<l>if (abs(Csorted[1] - Csorted[0] - 1.0) &gt; 0.1)</l>
+<l>    throw('step between plane 1-2 out of tolerance')</l>
+<l>endif</l>
+<l>if (abs(Csorted[2] - Csorted[1] - 1.0) &gt; 0.1)</l>
+<l>    throw('step between plane 2-3 out of tolerance')</l>
+<l>endif</l>
+<c> * 每平面内点数应 ~400</c>
+<l>if (max(abs(InlierCount - 400)) &gt; 8)</l>
+<l>    throw('InlierCount out of tolerance')</l>
+<l>endif</l>
+</body>
+</procedure>
+</hdevelop>

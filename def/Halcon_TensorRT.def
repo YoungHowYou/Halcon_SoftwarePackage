@@ -1,0 +1,107 @@
+/*****************************************************************************
+ * Halcon_TensorRT.def
+ *****************************************************************************
+ *
+ * Project:      HALCON Extension Package "Halcon_SoftwarePackage"
+ * Description:  TensorRT 推理算子（ResUNet34 语义分割，ONNX 进、engine 出）
+ *               算法本体在 seg_core 目录（seg::TrtModel / seg_capi 的 seg_trt_*），
+ *               与 OpenVINO 后端共用同一份推理策略（seg::predict_with：
+ *               Halo 滑窗 / 概率累加平均 / argmax / 逐类阈值）。
+ *               本包 supply 层只做「dict ⇄ capi」搬运（字典参数 = HALCON 原生 dict，与 OpenVINO 后端一致）。
+ *
+ * 与 OpenVINO 后端（semseg_load_model / semseg_predict）的差别只有：
+ *   - '工程路径' 给 .onnx（TensorRT 直接吃 ONNX，不用转 IR）
+ *   - '使用设备' 只能是 GPU（'GPU' / 'GPU:0'）
+ *   - ONNX 第一次加载会编译成 engine，编好的 .engine 存在 ONNX 同目录，下次直接加载
+ *   - 多几个选填键：'精度' / '引擎路径' / '重建' / '工作空间'
+ *   - 多写回两个键：'引擎文件' / '引擎新建'
+ *
+ *****************************************************************************
+ */
+
+/*********************************  semseg_trt_load_model  *******************/
+semseg_trt_load_model<- CHsemseg_trt_load_model[::HDict:Handle]
+
+short.english
+  加载 ResUNet34 语义分割模型（ONNX），自动编译并缓存 TensorRT engine。字典键 '工程路径'（模型 .onnx 路径）与 '使用设备'（'GPU' / 'GPU:0'，TensorRT 不支持 CPU/NPU）必填；'Halo'（窗口边缘不可信区宽度，默认 64）、'Stride'（滑窗步长，默认 = 模型输入宽）、'阈值'（选填，默认 0.6，单个数值广播给所有类）、'精度'（FP32 默认 / FP16 / INT8，INT8 需 ONNX 内已含 Q/DQ）、'引擎路径'（显式指定 engine 文件）、'重建'（1 = 忽略已有 engine 重新编译）、'工作空间'（builder workspace MB，默认 1024）、'宽' / '高'（动态尺寸的 ONNX 必填，同时作为编译优化尺寸）选填。ONNX 首次加载会编译 engine（几秒到几十秒），成功后保存在 ONNX 同目录，文件名含模型内容指纹、显卡计算能力、精度与 TensorRT 版本；下次加载命中就直接反序列化，换显卡 / 换 TensorRT 版本 / 换精度 / 换模型都不会误用旧 engine（反序列化失败会自动重编）。加载成功后写回同一字典：'宽' / '高'（模型输入尺寸）、'类别数'、'类别名'（tuple）、'类号'（tuple，label 图里的像素值 1..N）、'阈值'（展开成逐类 tuple）、'引擎文件'（实际使用的 engine 路径）、'引擎新建'（1 = 本次新编译，0 = 命中缓存）。Halo/Stride/默认阈值加载后固化进句柄，推理期不可改；类别名优先读模型同目录 metadata.yaml 的 class_names，缺失退化为 "1".."N"。;
+
+short.german
+  Laedt ein ResUNet34-Modell (.onnx) und kompiliert/cached ein TensorRT-Engine.;
+
+module
+  foundation;
+
+chapter.english
+  UserExtensions;
+
+chapter.german
+  BenutzerErweiterungen;
+
+keywords.english
+  TensorRT, ONNX, semantic segmentation, ResUNet34, deep learning, load model, inference;
+
+parallelization
+  process_exclusively: false;
+  process_locally:     false;
+  process_mutual:      false;
+  method:              none;
+
+parameter
+  HDict:              input_control;
+  description.english: HALCON 原生 dict 句柄（create_dict 创建）：读 '工程路径' / '使用设备' / 'Halo' / 'Stride' / '阈值' / '精度' / '引擎路径' / '重建' / '工作空间' / '宽' / '高'，写回 '宽' / '高' / '类别数' / '类别名' / '类号' / '阈值' / '引擎文件' / '引擎新建'。;
+  sem_type:           handle;
+  type_list:          handle;
+  default_type:       handle;
+  multivalue:         false;
+
+parameter
+  Handle:             output_control;
+  description.english: 模型句柄，供 semseg_trt_predict 使用。;
+  sem_type:           handle;
+  type_list:          handle;
+  default_type:       handle;
+  multivalue:         false;
+
+
+/*********************************  semseg_trt_predict  *********************/
+semseg_trt_predict<- CHsemseg_trt_predict[::Handle,HDict:]
+
+short.english
+  TensorRT 语义分割推理（推理策略与 OpenVINO 后端 semseg_predict 完全一致）。读字典里的 'InputImage'（byte 灰度或 3 通道图，收到什么顺序就按什么处理，通道语义由调用方保证）与选填 '阈值'（单个数值广播 / tuple 逐类，覆盖 semseg_trt_load_model 时固化的默认值，未覆盖到的类沿用加载值），写回 'LabelImage'（uint2 标签图，与原图同尺寸，0=背景，像素值=类号，与 '类号' 键一一对应）。图像两边都小于等于模型输入尺寸时不启用滑窗：等于直接送，小于四周补黑（原始域 0）后输出裁回原尺寸；大图按固化步长滑窗，每窗只取中心去掉一圈 Halo 的有效区，重叠处概率累加平均后 argmax，赢家是前景类且其平均概率达到该类阈值才保留，否则归背景。单线程。;
+
+short.german
+  ResUNet34-Semantiksegmentierung (TensorRT).;
+
+module
+  foundation;
+
+chapter.english
+  UserExtensions;
+
+chapter.german
+  BenutzerErweiterungen;
+
+keywords.english
+  TensorRT, ONNX, semantic segmentation, ResUNet34, deep learning, inference;
+
+parallelization
+  process_exclusively: false;
+  process_locally:     false;
+  process_mutual:      false;
+  method:              none;
+
+parameter
+  Handle:             input_control;
+  description.english: semseg_trt_load_model 产出的模型句柄。;
+  sem_type:           handle;
+  type_list:          handle;
+  default_type:       handle;
+  multivalue:         false;
+
+parameter
+  HDict:              input_control;
+  description.english: HALCON 原生 dict 句柄（create_dict 创建）：读 'InputImage' / '阈值'，写回 'LabelImage'。;
+  sem_type:           handle;
+  type_list:          handle;
+  default_type:       handle;
+  multivalue:         false;

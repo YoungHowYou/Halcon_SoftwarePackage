@@ -1,3 +1,39 @@
+semseg_trt_predict(Handle,HDict)
+short.ascii=TensorRT 语义分割推理（推理策略与 OpenVINO 后端 semseg_predict 完全一致）。读字典里的 'InputImage'（byte 灰度或 3 通道图，收到什么顺序就按什么处理，通道语义由调用方保证）与选填 '阈值'（单个数值广播 / tuple 逐类，覆盖 semseg_trt_load_model 时固化的默认值，未覆盖到的类沿用加载值），写回 'LabelImage'（uint2 标签图，与原图同尺寸，0=背景，像素值=类号，与 '类号' 键一一对应）。图像两边都小于等于模型输入尺寸时不启用滑窗：等于直接送，小于四周补黑（原始域 0）后输出裁回原尺寸；大图按固化步长滑窗，每窗只取中心去掉一圈 Halo 的有效区，重叠处概率累加平均后 argmax，赢家是前景类且其平均概率达到该类阈值才保留，否则归背景。单线程。
+keywords=TensorRTONNXsemantic segmentationResUNet34deep learninginference
+module=0 Foundation
+parameter=Handle
+description.ascii=semseg_trt_load_model 产出的模型句柄。
+parameter_class=input_control
+type_list=handle
+default_type=handle
+sem_type=handle
+multivalue=false
+parameter=HDict
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：读 'InputImage' / '阈值'，写回 'LabelImage'。
+parameter_class=input_control
+type_list=handle
+default_type=handle
+sem_type=handle
+multivalue=false
+semseg_trt_load_model(HDict,Handle)
+short.ascii=加载 ResUNet34 语义分割模型（ONNX），自动编译并缓存 TensorRT engine。字典键 '工程路径'（模型 .onnx 路径）与 '使用设备'（'GPU' / 'GPU:0'，TensorRT 不支持 CPU/NPU）必填；'Halo'（窗口边缘不可信区宽度，默认 64）、'Stride'（滑窗步长，默认 = 模型输入宽）、'阈值'（选填，默认 0.6，单个数值广播给所有类）、'精度'（FP32 默认 / FP16 / INT8，INT8 需 ONNX 内已含 Q/DQ）、'引擎路径'（显式指定 engine 文件）、'重建'（1 = 忽略已有 engine 重新编译）、'工作空间'（builder workspace MB，默认 1024）、'宽' / '高'（动态尺寸的 ONNX 必填，同时作为编译优化尺寸）选填。ONNX 首次加载会编译 engine（几秒到几十秒），成功后保存在 ONNX 同目录，文件名含模型内容指纹、显卡计算能力、精度与 TensorRT 版本；下次加载命中就直接反序列化，换显卡 / 换 TensorRT 版本 / 换精度 / 换模型都不会误用旧 engine（反序列化失败会自动重编）。加载成功后写回同一字典：'宽' / '高'（模型输入尺寸）、'类别数'、'类别名'（tuple）、'类号'（tuple，label 图里的像素值 1..N）、'阈值'（展开成逐类 tuple）、'引擎文件'（实际使用的 engine 路径）、'引擎新建'（1 = 本次新编译，0 = 命中缓存）。Halo/Stride/默认阈值加载后固化进句柄，推理期不可改；类别名优先读模型同目录 metadata.yaml 的 class_names，缺失退化为 1..N。
+keywords=TensorRTONNXsemantic segmentationResUNet34deep learningload modelinference
+module=0 Foundation
+parameter=HDict
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：读 '工程路径' / '使用设备' / 'Halo' / 'Stride' / '阈值' / '精度' / '引擎路径' / '重建' / '工作空间' / '宽' / '高'，写回 '宽' / '高' / '类别数' / '类别名' / '类号' / '阈值' / '引擎文件' / '引擎新建'。
+parameter_class=input_control
+type_list=handle
+default_type=handle
+sem_type=handle
+multivalue=false
+parameter=Handle
+description.ascii=模型句柄，供 semseg_trt_predict 使用。
+parameter_class=output_control
+type_list=handle
+default_type=handle
+sem_type=handle
+multivalue=false
 yolo_seg_detect(Handle,HDict)
 short.ascii=YOLO26 实例分割检测。读字典里的 'InputImage' 与选填的 'ConfThreshold' 'MaskThreshold' 'NMSThreshold' '宽' '高' 'Overlap' '步长' '步长X' '步长Y'，写回 'NumDetections' 'ClassIDs' 'Confidences' 'ClassLabelImage' 'BoundingBoxes'。不做图像缩放：小于窗口尺寸的图左上对齐补 0 到窗口尺寸，大于窗口的图按重叠度滑窗（默认重叠 0.2，640 窗口即步长 512，可用 'Overlap' 或 '步长' 覆盖）。去重：窗口内 raw 输出用 IoU-NMS，跨窗口用 IoS（相交面积除以较小框面积，同类才比较），可合掉被窗口边界切开的同一目标。自动识别两种导出格式（end2end=True 的 [1,300,D] NMS-free 输出与 end2end=False 的 [1,D,8400] 原始输出），掩膜以与原图等大的标签图（uint2，0=背景，像素值=类别ID+1）给出。
 keywords=YOLOsegmentationdetectionOpenVINOdeep learninginstance segmentation
@@ -21,7 +57,7 @@ short.ascii=加载 OpenVINO 模型（.xml/.bin），支持 CPU / GPU / NPU 设�
 keywords=OpenVINOYOLOdeep learningload modelinference
 module=0 Foundation
 parameter=HDict
-description.ascii=字典句柄：读 '工程路径' / '使用设备'，写回 '宽' / '高'。
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：读 '工程路径' / '使用设备'，写回 '宽' / '高'。
 parameter_class=input_control
 type_list=handle
 default_type=handle
@@ -29,6 +65,42 @@ sem_type=handle
 multivalue=false
 parameter=Handle
 description.ascii=模型句柄，供 yolo_seg_detect 使用。
+parameter_class=output_control
+type_list=handle
+default_type=handle
+sem_type=handle
+multivalue=false
+semseg_predict(Handle,HDict)
+short.ascii=ResUNet34 语义分割推理。读字典里的 'InputImage'（byte 灰度或 3 通道图，收到什么顺序就按什么处理，通道语义由调用方保证）与选填 '阈值'（单个数值广播 / tuple 逐类，覆盖 semseg_load_model 时固化的默认值，未覆盖到的类沿用加载值），写回 'LabelImage'（uint2 标签图，与原图同尺寸，0=背景，像素值=类号，与 '类号' 键一一对应）。图像两边都小于等于模型输入尺寸时不启用滑窗：等于直接送，小于四周补黑（原始域 0）后输出裁回原尺寸；大图按固化步长滑窗，每窗只取中心去掉一圈 Halo 的有效区，重叠处概率累加平均后 argmax，赢家是前景类且其平均概率达到该类阈值才保留，否则归背景。单线程。
+keywords=OpenVINOsemantic segmentationResUNet34deep learninginference
+module=0 Foundation
+parameter=Handle
+description.ascii=semseg_load_model 产出的模型句柄。
+parameter_class=input_control
+type_list=handle
+default_type=handle
+sem_type=handle
+multivalue=false
+parameter=HDict
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：读 'InputImage' / '阈值'，写回 'LabelImage'。
+parameter_class=input_control
+type_list=handle
+default_type=handle
+sem_type=handle
+multivalue=false
+semseg_load_model(HDict,Handle)
+short.ascii=加载 ResUNet34 语义分割模型（.xml/.bin，SoftMax 已烘焙进图的多类分割 IR）。字典键 '工程路径'（模型 .xml 路径）与 '使用设备'（'CPU'/'GPU'/'NPU'）必填；'Halo'（窗口边缘不可信区宽度，默认 64）、'Stride'（滑窗步长，默认 = 模型输入宽）、'阈值'（选填，默认 0.6，单个数值广播给所有类）选填。加载成功后写回同一字典：'宽'/'高'（模型输入尺寸）、'类别数'、'类别名'（tuple）、'类号'（tuple，label 图里的像素值 1..N）、'阈值'（展开成逐类 tuple，与 '类别名' 按下标一一对应）。Halo/Stride/默认阈值加载后固化进句柄，推理期不可改；类别名优先读模型同目录 metadata.yaml 的 class_names，缺失退化为 1..N。
+keywords=OpenVINOsemantic segmentationResUNet34deep learningload modelinference
+module=0 Foundation
+parameter=HDict
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：读 '工程路径' / '使用设备' / 'Halo' / 'Stride' / '阈值'，写回 '宽' / '高' / '类别数' / '类别名' / '类号' / '阈值'。
+parameter_class=input_control
+type_list=handle
+default_type=handle
+sem_type=handle
+multivalue=false
+parameter=Handle
+description.ascii=模型句柄，供 semseg_predict 使用。
 parameter_class=output_control
 type_list=handle
 default_type=handle
@@ -3149,66 +3221,66 @@ default_type=string
 sem_type=string
 multivalue=false
 cv_estimate_rigid_2d(DictHandle)
-short.ascii=刚体变换估计（平移+旋转，无缩放），自实现 RANSAC：每轮采样 2 点对闭式解 cos/sin+平移，统计内点取最优。点集经 HDict 传入，MaxIter/Seed 可调；结果 HomMat2D/角度/平移写回 HDict，Scale 恒为 1.0。
+short.ascii=刚体变换估计（平移+旋转，无缩放），自实现 RANSAC：每轮采样 2 点对闭式解 cos/sin+平移，统计内点取最优。点集经 dict 传入，MaxIter/Seed 可调；结果 HomMat2D/角度/平移写回 dict，Scale 恒为 1.0。
 keywords=UserExtensionsRigidRotationTranslationRANSACOpenCV
 module=0 Foundation
 parameter=DictHandle
-description.ascii=HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。
 parameter_class=input_control
 type_list=handle
 default_type=handle
 sem_type=handle
 multivalue=false
 cv_estimate_affine_partial2d(DictHandle)
-short.ascii=部分仿射变换估计（4 自由度：平移+旋转+各向同性缩放），对应 cv::estimateAffinePartial2D。源/目标点集经 HDict 元组传入（各 ≥3 点），结果 HomMat2D（2×3 展开）/Success/InlierCount 及平移/角度/缩放写回 HDict；Method/MaxIters/Confidence/RefineIters 经 HDict 键可调。
+short.ascii=部分仿射变换估计（4 自由度：平移+旋转+各向同性缩放），对应 cv::estimateAffinePartial2D。源/目标点集经 dict 元组传入（各 ≥3 点），结果 HomMat2D（2×3 展开）/Success/InlierCount 及平移/角度/缩放写回 dict；Method/MaxIters/Confidence/RefineIters 经 dict 键可调。
 keywords=UserExtensionsAffineRANSACOpenCV
 module=0 Foundation
 parameter=DictHandle
-description.ascii=HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。
 parameter_class=input_control
 type_list=handle
 default_type=handle
 sem_type=handle
 multivalue=false
 cv_bf_knn_match(DictHandle)
-short.ascii=BF 暴力匹配，对应 cv::BFMatcher。参考/目标描述子以 HDict 图像传入，输出匹配索引与良好匹配数写回 HDict。CrossCheck=1 时走 bf.match()（互为最佳匹配），=0 时走 knnMatch+Lowe ratio test（K≥2）。NormType 默认 NORM_HAMMING，适配 ORB/AKAZE 二进制描述子。
+short.ascii=BF 暴力匹配，对应 cv::BFMatcher。参考/目标描述子以 dict 图像传入，输出匹配索引与良好匹配数写回 dict。CrossCheck=1 时走 bf.match()（互为最佳匹配），=0 时走 knnMatch+Lowe ratio test（K≥2）。NormType 默认 NORM_HAMMING，适配 ORB/AKAZE 二进制描述子。
 keywords=UserExtensionsBFKNNMatchOpenCV
 module=0 Foundation
 parameter=DictHandle
-description.ascii=HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。
 parameter_class=input_control
 type_list=handle
 default_type=handle
 sem_type=handle
 multivalue=false
 cv_sift_detect(DictHandle)
-short.ascii=SIFT 特征检测与描述子计算，对应 cv::SIFT。输入 8 位单通道图像，输出 128 维浮点描述子。参数经 HDict 键全开放（NFeatures/NOctaveLayers/ContrastThreshold/EdgeThreshold/Sigma）。
+short.ascii=SIFT 特征检测与描述子计算，对应 cv::SIFT。输入 8 位单通道图像，输出 128 维浮点描述子。参数经 dict 键全开放（NFeatures/NOctaveLayers/ContrastThreshold/EdgeThreshold/Sigma）。
 keywords=UserExtensionsSIFTFeatureDetectionOpenCV
 module=0 Foundation
 parameter=DictHandle
-description.ascii=HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。
 parameter_class=input_control
 type_list=handle
 default_type=handle
 sem_type=handle
 multivalue=false
 cv_akaze_detect(DictHandle)
-short.ascii=AKAZE 特征检测与描述子计算，对应 cv::AKAZE。输入 8 位单通道图像，输出关键点与描述子写回 HDict。参数经 HDict 键全开放（DescriptorType/Threshold/NOctaves/NOctaveLayers/Diffusivity 等），未设取默认。
+short.ascii=AKAZE 特征检测与描述子计算，对应 cv::AKAZE。输入 8 位单通道图像，输出关键点与描述子写回 dict。参数经 dict 键全开放（DescriptorType/Threshold/NOctaves/NOctaveLayers/Diffusivity 等），未设取默认。
 keywords=UserExtensionsAKAZEFeatureDetectionOpenCV
 module=0 Foundation
 parameter=DictHandle
-description.ascii=HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。
 parameter_class=input_control
 type_list=handle
 default_type=handle
 sem_type=handle
 multivalue=false
 cv_orb_detect(DictHandle)
-short.ascii=ORB 特征检测与描述子计算，对应 cv::ORB。输入为 8 位单通道图像（以 HDict 对象 InputImage 传入）；输出关键点坐标/数量与描述子（byte，32×N）写回同一 HDict。检测参数经 HDict 键全开放（NFeatures/ScaleFactor/NLevels/EdgeThreshold/FirstLevel/WTA_K/ScoreType/PatchSize/FastThreshold），未设键取 OpenCV 默认。
+short.ascii=ORB 特征检测与描述子计算，对应 cv::ORB。输入为 8 位单通道图像（以 dict 对象 InputImage 传入）；输出关键点坐标/数量与描述子（byte，32×N）写回同一 dict。检测参数经 dict 键全开放（NFeatures/ScaleFactor/NLevels/EdgeThreshold/FirstLevel/WTA_K/ScoreType/PatchSize/FastThreshold），未设键取 OpenCV 默认。
 keywords=UserExtensionsORBFeatureDetectionOpenCV
 module=0 Foundation
 parameter=DictHandle
-description.ascii=HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。
 parameter_class=input_control
 type_list=handle
 default_type=handle
@@ -3628,11 +3700,11 @@ parameter_class=output_object
 sem_type=image
 multivalue=optional
 remap(hv_DictHandle)
-short.ascii=几何变换重映射，对应 cv::remap。InputImage/OutputImage/MapX/MapY 以 HDict 对象传入（uint2 输入，real 映射图）；每个像素按映射表取源坐标，支持桶形/枕形畸变校正等。
+short.ascii=几何变换重映射，对应 cv::remap。InputImage/OutputImage/MapX/MapY 以 dict 对象传入（uint2 输入，real 映射图）；每个像素按映射表取源坐标，支持桶形/枕形畸变校正等。
 keywords=UserExtensions
 module=0 Foundation
 parameter=hv_DictHandle
-description.ascii=HDict 句柄（hdict_create 创建）：键 InputImage=输入图、OutputImage=输出图、MapX/MapY=映射图。
+description.ascii=HALCON 原生 dict 句柄（create_dict 创建）：键 InputImage=输入图、OutputImage=输出图、MapX/MapY=映射图。
 parameter_class=input_control
 type_list=handle
 default_type=handle
@@ -3996,6 +4068,567 @@ type_list=realinteger
 default_type=real
 sem_type=number
 multivalue=true
+cv_circle_fit(Row,Column,RansacThresh,MaxIters,Confidence,MinInliers,SigmaMult,MaxSigmaIters,RefineLS,MaxLSIters,LSTol,Seed,CenterRow,CenterColumn,Radius,InlierCount,Rms)
+short.ascii=圆周拟合（算法本体在 cv_flow 库 cvflow::circle_fit），流程为 RANSAC 去噪、3 sigma 准则精化、几何最小二乘最终精化，残差统一用真实径向距离 |norm(p-c)-r| 而非代数距离。典型用法是把 cv_circle_measure_pos 得到的 Row/Column 直接喂进来求圆心与半径。RansacThresh 为内点阈值（像素），MaxIters/Confidence 控制 RANSAC 迭代，MinInliers 是成功所需的内部点数下限，SigmaMult 小于等于 0 表示关闭 3 sigma 步，RefineLS 控制是否做最终几何最小二乘，Seed 传 0 表示按时间取随机种子（不可复现）。InlierCount/Rms 可用于判断结果可信度。
+keywords=UserExtensionsFitCircleRANSACOpenCV
+module=0 Foundation
+parameter=Row
+description.ascii=采样点行坐标元组
+parameter_class=input_control
+type_list=realinteger
+default_type=real
+sem_type=number
+multivalue=true
+parameter=Column
+description.ascii=采样点列坐标元组（长度须与 Row 相同）
+parameter_class=input_control
+type_list=realinteger
+default_type=real
+sem_type=number
+multivalue=true
+parameter=RansacThresh
+description.ascii=内点阈值（径向距离，像素，须大于 0）
+parameter_class=input_control
+type_list=realinteger
+default_value=2.0
+default_type=real
+sem_type=number
+multivalue=false
+assertion=RansacThresh > 0.0
+parameter=MaxIters
+description.ascii=RANSAC 最大迭代次数
+parameter_class=input_control
+type_list=integer
+default_value=2000
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=MaxIters >= 1
+parameter=Confidence
+description.ascii=自适应提前退出的置信度，须在 (0,1) 开区间内
+parameter_class=input_control
+type_list=realinteger
+default_value=0.99
+default_type=real
+sem_type=number
+multivalue=false
+parameter=MinInliers
+description.ascii=成功所需内点数下限（须大于等于 3）
+parameter_class=input_control
+type_list=integer
+default_value=3
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=MinInliers >= 3
+parameter=SigmaMult
+description.ascii=3 sigma 剔除倍数，小于等于 0 表示关闭该步
+parameter_class=input_control
+type_list=realinteger
+default_value=3.0
+default_type=real
+sem_type=number
+multivalue=false
+parameter=MaxSigmaIters
+description.ascii=3 sigma 迭代轮数上限
+parameter_class=input_control
+type_list=integer
+default_value=3
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=RefineLS
+description.ascii=是否做最终几何最小二乘精化：0=否，1=是
+parameter_class=input_control
+type_list=integer
+default_value=1
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=MaxLSIters
+description.ascii=几何最小二乘 Gauss-Newton 迭代上限
+parameter_class=input_control
+type_list=integer
+default_value=50
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=LSTol
+description.ascii=几何最小二乘的参数增量收敛阈值
+parameter_class=input_control
+type_list=realinteger
+default_value=1e-10
+default_type=real
+sem_type=number
+multivalue=false
+parameter=Seed
+description.ascii=随机种子，0 表示按时间取（结果不可复现）
+parameter_class=input_control
+type_list=integer
+default_value=12345
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=CenterRow
+description.ascii=拟合圆心行坐标
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=circle.center.y
+multivalue=false
+parameter=CenterColumn
+description.ascii=拟合圆心列坐标
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=circle.center.x
+multivalue=false
+parameter=Radius
+description.ascii=拟合圆半径
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=circle.radius
+multivalue=false
+parameter=InlierCount
+description.ascii=参与最终拟合的内点数
+parameter_class=output_control
+type_list=integer
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=Rms
+description.ascii=内点径向残差的均方根
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=false
+cv_circle_measure_pos(image,CenterRow,CenterColumn,Radius,NumPoints,AngleStart,AngleExtent,Length1,Length2,Sigma,Threshold,Transition,Row,Column,Amplitude,Angle)
+short.ascii=圆周边缘测量（算法本体在 cv_flow 库 cvflow::circle_measure_pos）。把整圆或一段圆弧均分为 NumPoints 个采样点（theta_i = AngleStart + i*AngleExtent/NumPoints），以每个采样点为测量矩形中心、theta_i 为主轴方向（径向朝外）调用一维边缘测量；某个采样点命中多条边缘时只保留离圆心最远的那条。输出按圆周角递增排列的边缘行/列坐标、振幅与该点的圆周角。Length1 是径向半长，Length2 是切向半宽；Length1 若大于等于 Radius，测量矩形会越过圆心、可能把对侧边缘当成最远结果。未见边缘的采样点直接跳过，故输出长度可能小于 NumPoints。
+keywords=UserExtensionsMeasureEdgeCircleOpenCV
+module=0 Foundation
+parameter=image
+description.ascii=单通道 byte / uint2 / real（内部转 byte）
+parameter_class=input_object
+sem_type=image
+multivalue=optional
+parameter=CenterRow
+description.ascii=圆心行坐标 y
+parameter_class=input_control
+type_list=realinteger
+default_value=0.0
+default_type=real
+sem_type=circle.center.y
+multivalue=false
+parameter=CenterColumn
+description.ascii=圆心列坐标 x
+parameter_class=input_control
+type_list=realinteger
+default_value=0.0
+default_type=real
+sem_type=circle.center.x
+multivalue=false
+parameter=Radius
+description.ascii=圆周半径（像素，须大于 0）
+parameter_class=input_control
+type_list=realinteger
+default_value=50.0
+default_type=real
+sem_type=circle.radius
+multivalue=false
+assertion=Radius > 0.0
+parameter=NumPoints
+description.ascii=均分点数（须大于 0；整圆时首尾不重复）
+parameter_class=input_control
+type_list=integer
+default_value=36
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=NumPoints > 0
+parameter=AngleStart
+description.ascii=起始圆周角（弧度，x 轴正向为 0，逆时针为正）
+parameter_class=input_control
+type_list=realinteger
+default_value=0.0
+default_type=real
+sem_type=number
+multivalue=false
+parameter=AngleExtent
+description.ascii=张角（弧度，2*pi 为整圆，可为负表示顺时针）
+parameter_class=input_control
+type_list=realinteger
+default_value=6.283185307179586
+default_type=real
+sem_type=number
+multivalue=false
+parameter=Length1
+description.ascii=沿主轴（径向）半长，须大于等于 1
+parameter_class=input_control
+type_list=realinteger
+default_value=10.0
+default_type=real
+sem_type=number
+multivalue=false
+assertion=Length1 >= 1.0
+parameter=Length2
+description.ascii=垂直主轴（切向）半宽
+parameter_class=input_control
+type_list=realinteger
+default_value=3.0
+default_type=real
+sem_type=number
+multivalue=false
+parameter=Sigma
+description.ascii=高斯平滑标准差，须大于 0
+parameter_class=input_control
+type_list=realinteger
+default_value=1.0
+default_type=real
+sem_type=number
+multivalue=false
+assertion=Sigma > 0.0
+parameter=Threshold
+description.ascii=振幅阈值（边缘两侧灰度差下限）
+parameter_class=input_control
+type_list=realinteger
+default_value=5.0
+default_type=real
+sem_type=number
+multivalue=false
+parameter=Transition
+description.ascii=极性：0=全部，1=亮到暗（振幅为正），-1=暗到亮（振幅为负）
+parameter_class=input_control
+type_list=integer
+default_value=0
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=Row
+description.ascii=边缘行坐标（按圆周角递增，可能与 Column 长度相同）
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=true
+parameter=Column
+description.ascii=边缘列坐标
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=true
+parameter=Amplitude
+description.ascii=所选边缘的振幅（带符号）
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=true
+parameter=Angle
+description.ascii=该采样点的圆周角（弧度）
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=true
+cv_plane_fit(X,Y,Z,DistThresh,MaxIters,Confidence,GeometricDist,RefineRounds,Seed,A,B,C,InlierCount,Inliers)
+short.ascii=三维平面鲁棒拟合（算法本体在 cv_flow 库 cvflow::plane_fit），流程为 (x,y) 中心化 → RANSAC 粗筛 → 内点竖直残差最小二乘精拟合（RefineRounds+1 轮重收集）。拟合显式高度场平面 z = a*x + b*y + c，对少量离群点鲁棒；X/Y/Z 为等长三维点坐标元组（至少 3 个点）。DistThresh 为内点阈值（与 Z 同单位，竖直残差或垂直距离由 GeometricDist 决定：0=竖直残差（默认，推荐高度场），1=垂直距离 d=|r|/sqrt(1+a^2+b^2)）；MaxIters/Confidence 控制 RANSAC 自适应迭代；Seed 固定随机种子保证可复现。注意：无法表示竖直平面，数据若实为竖直平面会返回病态解（|a|、|b| 极大），调用方应校验 a*a+b*b 足够小且内点过半；InlierCount/Inliers/Rms 可用于判断结果可信度（Rms 为内点竖直残差均方根）。
+keywords=UserExtensionsFitPlaneRANSAC3D
+module=0 Foundation
+parameter=X
+description.ascii=三维点 x 坐标元组（长度须与 Y、Z 相同，至少 3 个）
+parameter_class=input_control
+type_list=realinteger
+default_type=real
+sem_type=number
+multivalue=true
+parameter=Y
+description.ascii=三维点 y 坐标元组（长度须与 X、Z 相同）
+parameter_class=input_control
+type_list=realinteger
+default_type=real
+sem_type=number
+multivalue=true
+parameter=Z
+description.ascii=三维点 z 坐标元组（长度须与 X、Y 相同）
+parameter_class=input_control
+type_list=realinteger
+default_type=real
+sem_type=number
+multivalue=true
+parameter=DistThresh
+description.ascii=内点阈值（与 Z 同单位，须大于 0）
+parameter_class=input_control
+type_list=realinteger
+default_value=0.02
+default_type=real
+sem_type=number
+multivalue=false
+assertion=DistThresh > 0.0
+parameter=MaxIters
+description.ascii=RANSAC 最大迭代次数
+parameter_class=input_control
+type_list=integer
+default_value=2000
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=MaxIters >= 1
+parameter=Confidence
+description.ascii=自适应提前退出的置信度，须在 (0,1) 开区间内
+parameter_class=input_control
+type_list=realinteger
+default_value=0.99
+default_type=real
+sem_type=number
+multivalue=false
+parameter=GeometricDist
+description.ascii=内点距离定义：0=竖直残差（默认，推荐高度场），1=垂直距离
+parameter_class=input_control
+type_list=integer
+default_value=0
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=GeometricDist == 0 || GeometricDist == 1
+parameter=RefineRounds
+description.ascii=精拟合额外轮数（总次数 = 本值 + 1，须大于等于 0）
+parameter_class=input_control
+type_list=integer
+default_value=1
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=RefineRounds >= 0
+parameter=Seed
+description.ascii=RANSAC 随机种子，固定值保证结果可复现
+parameter_class=input_control
+type_list=integer
+default_value=2654435769
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=A
+description.ascii=平面系数 a（z = a*x + b*y + c）
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=false
+parameter=B
+description.ascii=平面系数 b（z = a*x + b*y + c）
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=false
+parameter=C
+description.ascii=平面系数 c（z = a*x + b*y + c）
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=false
+parameter=InlierCount
+description.ascii=最终内点数
+parameter_class=output_control
+type_list=integer
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=Inliers
+description.ascii=最终内点索引元组（0 基，对应 X/Y/Z 的元素位置）
+parameter_class=output_control
+type_list=integer
+default_type=integer
+sem_type=number
+multivalue=true
+cv_plane_fit_multi(X,Y,Z,DistThresh,MaxIters,Confidence,GeometricDist,RefineRounds,Seed,MaxPlanes,MinInlierFrac,A,B,C,InlierCount,NumPlanes)
+short.ascii=顺序多平面提取（算法本体在 cv_flow 库 cvflow::plane_fit_multi）：反复执行 plane_fit → 剔除其内点 → 在剩余点上再拟合，直到内点占比低于 MinInlierFrac 或达到 MaxPlanes。数据含多个平面结构（台阶/多表面）时，避免次结构被当成离群点丢弃——每个结构各自得到一个平面，A/B/C/InlierCount 按平面逐个输出（第 i 个平面的系数为 A[i]/B[i]/C[i]），NumPlanes 为实际提取的平面数。局限：若一个平面能穿过多个密集小簇（簇尺寸 × 台阶高/簇间距 < DistThresh），单次拟合会把多簇吞成一个假象平面，本算子无法区分——此时应按 XY 位置先分簇再分别调用 cv_plane_fit。
+keywords=UserExtensionsFitPlaneRANSAC3DMulti
+module=0 Foundation
+parameter=X
+description.ascii=三维点 x 坐标元组（长度须与 Y、Z 相同，至少 3 个）
+parameter_class=input_control
+type_list=realinteger
+default_type=real
+sem_type=number
+multivalue=true
+parameter=Y
+description.ascii=三维点 y 坐标元组（长度须与 X、Z 相同）
+parameter_class=input_control
+type_list=realinteger
+default_type=real
+sem_type=number
+multivalue=true
+parameter=Z
+description.ascii=三维点 z 坐标元组（长度须与 X、Y 相同）
+parameter_class=input_control
+type_list=realinteger
+default_type=real
+sem_type=number
+multivalue=true
+parameter=DistThresh
+description.ascii=内点阈值（与 Z 同单位，须大于 0）
+parameter_class=input_control
+type_list=realinteger
+default_value=0.02
+default_type=real
+sem_type=number
+multivalue=false
+assertion=DistThresh > 0.0
+parameter=MaxIters
+description.ascii=RANSAC 最大迭代次数
+parameter_class=input_control
+type_list=integer
+default_value=2000
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=MaxIters >= 1
+parameter=Confidence
+description.ascii=自适应提前退出的置信度，须在 (0,1) 开区间内
+parameter_class=input_control
+type_list=realinteger
+default_value=0.99
+default_type=real
+sem_type=number
+multivalue=false
+parameter=GeometricDist
+description.ascii=内点距离定义：0=竖直残差（默认，推荐高度场），1=垂直距离
+parameter_class=input_control
+type_list=integer
+default_value=0
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=GeometricDist == 0 || GeometricDist == 1
+parameter=RefineRounds
+description.ascii=精拟合额外轮数（总次数 = 本值 + 1，须大于等于 0）
+parameter_class=input_control
+type_list=integer
+default_value=1
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=RefineRounds >= 0
+parameter=Seed
+description.ascii=RANSAC 随机种子，固定值保证结果可复现
+parameter_class=input_control
+type_list=integer
+default_value=2654435769
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=MaxPlanes
+description.ascii=最多提取平面数（须大于等于 1）
+parameter_class=input_control
+type_list=integer
+default_value=3
+default_type=integer
+sem_type=number
+multivalue=false
+assertion=MaxPlanes >= 1
+parameter=MinInlierFrac
+description.ascii=内点占比下限（占原始总点数，须在 (0,1]），某轮内点占比低于此值即停止提取
+parameter_class=input_control
+type_list=realinteger
+default_value=0.05
+default_type=real
+sem_type=number
+multivalue=false
+assertion=MinInlierFrac > 0.0 && MinInlierFrac <= 1.0
+parameter=A
+description.ascii=各平面的系数 a（第 i 个平面为 A[i]，z = a*x + b*y + c）
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=true
+parameter=B
+description.ascii=各平面的系数 b（第 i 个平面为 B[i]）
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=true
+parameter=C
+description.ascii=各平面的系数 c（第 i 个平面为 C[i]）
+parameter_class=output_control
+type_list=real
+default_type=real
+sem_type=number
+multivalue=true
+parameter=InlierCount
+description.ascii=各平面的最终内点数（第 i 个平面为 InlierCount[i]）
+parameter_class=output_control
+type_list=integer
+default_type=integer
+sem_type=number
+multivalue=true
+parameter=NumPlanes
+description.ascii=实际提取的平面数（1 至 MaxPlanes）
+parameter_class=output_control
+type_list=integer
+default_type=integer
+sem_type=number
+multivalue=false
+cv_resize(image,imageOut,width,height,fx,fy,interpolation)
+short.ascii=缩放图像，1:1 对应 cv::resize(src, dst, dsize, fx, fy, interpolation)。Width/Height 同时大于 0 时作为输出尺寸 dsize；否则按 Fx/Fy 比例缩放（OpenCV 语义：dsize 为空才用 fx/fy；两者都为 0 时报错）。Interpolation 可传枚举字符串 nearest(0)/linear(1)/area(2)/cubic(3)/lanczos4(4)（大小写不敏感）或 OpenCV 整数常量，默认 1=INTER_LINEAR。支持 byte/uint2/real 单通道，输出与输入同类型。
+keywords=UserExtensionsResizeScaleOpenCV
+module=0 Foundation
+parameter=image
+description.ascii=输入单通道图像（byte/uint2/real）。
+parameter_class=input_object
+sem_type=image
+multivalue=optional
+parameter=imageOut
+description.ascii=输出图像，类型与输入一致，尺寸由 Width/Height 或 Fx/Fy 决定。
+parameter_class=output_object
+sem_type=image
+multivalue=optional
+parameter=width
+description.ascii=输出宽度；与 Height 同时大于 0 时按此尺寸输出，否则改用 Fx/Fy。
+parameter_class=input_control
+type_list=integer
+default_value=0
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=height
+description.ascii=输出高度；与 Width 同时大于 0 时按此尺寸输出，否则改用 Fx/Fy。
+parameter_class=input_control
+type_list=integer
+default_value=0
+default_type=integer
+sem_type=number
+multivalue=false
+parameter=fx
+description.ascii=水平缩放比例；Width/Height 均为 0 时生效，须大于 0。
+parameter_class=input_control
+type_list=realinteger
+default_value=0.0
+default_type=real
+sem_type=number
+multivalue=false
+parameter=fy
+description.ascii=垂直缩放比例；Width/Height 均为 0 时生效，须大于 0。
+parameter_class=input_control
+type_list=realinteger
+default_value=0.0
+default_type=real
+sem_type=number
+multivalue=false
+parameter=interpolation
+description.ascii=插值方式：nearest(0)/linear(1)/area(2)/cubic(3)/lanczos4(4)，大小写不敏感，也可直接传 OpenCV 整数常量，默认 1=INTER_LINEAR。
+parameter_class=input_control
+type_list=stringinteger
+default_value=1
+default_type=integer
+sem_type=number
+multivalue=false
 mysql_store_result(handle,result)
 short.ascii=读取上一条 mysql_query 的结果集，按行优先顺序展开为字符串元组。无数据时返回 NoData。
 keywords=mysqlresult

@@ -10,33 +10,33 @@
 <l>Device := 'CPU'  // CPU / GPU / NPU</l>
 <c></c>
 <c>* 加载模型</c>
-<l>hdict_create (HD)</l>
-<l>hdict_set_tuple (HD, '工程路径', ModelPath)</l>
-<l>hdict_set_tuple (HD, '使用设备', Device)</l>
-<l>hdict_set_tuple (HD, 'ConfThreshold', 0.15)</l>
-<l>hdict_set_tuple (HD, 'MaskThreshold', 0.15)</l>
-<l>hdict_set_tuple (HD, 'NMSThreshold', 0.45)</l>
+<l>create_dict (HD)</l>
+<l>set_dict_tuple (HD, '工程路径', ModelPath)</l>
+<l>set_dict_tuple (HD, '使用设备', Device)</l>
+<l>set_dict_tuple (HD, 'ConfThreshold', 0.15)</l>
+<l>set_dict_tuple (HD, 'MaskThreshold', 0.15)</l>
+<l>set_dict_tuple (HD, 'NMSThreshold', 0.45)</l>
 <l>OpenvinoLoadModel (HD, ModelHandle)</l>
 <c></c>
 <c>* 滑窗：不缩放，重叠度默认 0.2（640 窗口 → 步长 512）；此处不覆盖，保持默认</c>
-<c>* hdict_set_tuple (HD, 'Overlap', 0.3)</c>
-<c>* hdict_set_tuple (HD, '步长', 512)</c>
-<c>* hdict_set_tuple (HD, '步长X', 512)</c>
-<c>* hdict_set_tuple (HD, '步长Y', 384)</c>
+<c>* set_dict_tuple (HD, 'Overlap', 0.3)</c>
+<c>* set_dict_tuple (HD, '步长', 512)</c>
+<c>* set_dict_tuple (HD, '步长X', 512)</c>
+<c>* set_dict_tuple (HD, '步长Y', 384)</c>
 <c></c>
 <c>* 批量检测（把下面的路径改成你自己的数据集目录）</c>
 <l>list_files ('D:/desk/data/newAA&amp;Keyence/keyence', ['files','follow_links','recursive'], ImageFiles)</l>
 <l>tuple_regexp_select (ImageFiles, ['(tif|tiff|gif|bmp|jpg|jpeg|jp2|png|pcx|pgm|ppm|pbm|xwd|ima)$','ignore_case'], ImageFiles)</l>
 <l>for Index := 0 to |ImageFiles| - 1 by 1</l>
 <l>    read_image (Image, ImageFiles[Index])</l>
-<l>    hdict_set_object (Image, HD, 'InputImage')</l>
+<l>    set_dict_object (Image, HD, 'InputImage')</l>
 <l>    yolo_seg_detect (ModelHandle, HD)</l>
-<l>    hdict_get_tuple (HD, 'NumDetections', NumDetections)</l>
+<l>    get_dict_tuple (HD, 'NumDetections', NumDetections)</l>
 <l>    if (NumDetections &gt; 0)</l>
-<l>        hdict_get_tuple (HD, 'ClassIDs', ClassIDs)</l>
-<l>        hdict_get_tuple (HD, 'Confidences', Confidences)</l>
-<l>        hdict_get_object (LabelImage, HD, 'ClassLabelImage')</l>
-<l>        hdict_get_object (Boxes, HD, 'BoundingBoxes')</l>
+<l>        get_dict_tuple (HD, 'ClassIDs', ClassIDs)</l>
+<l>        get_dict_tuple (HD, 'Confidences', Confidences)</l>
+<l>        get_dict_object (LabelImage, HD, 'ClassLabelImage')</l>
+<l>        get_dict_object (Boxes, HD, 'BoundingBoxes')</l>
 <l>        threshold (LabelImage, Regions, 1, 255)</l>
 <l>        dev_display (Image)</l>
 <l>        dev_display (Regions)</l>

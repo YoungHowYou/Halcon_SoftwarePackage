@@ -133,6 +133,15 @@ YOLO_CAPI_API int yolo_openvino_infer(YoloModel model, YoloDict dict);
 YOLO_CAPI_API int yolo_seg_detect(YoloModel model, YoloDict dict);
 
 /*=============================================================================
+ * OpenVINO 运行时自检（openvino.dll 是 delay-load：进程加载扩展包时不加载它，
+ * 第一次调用 OpenVINO 算子才真正 LoadLibrary）
+ *   返回 YOLO_OK = 可用；否则返回错误码，原因见 yolo_last_error()。
+ *   成功时 version（可为 NULL）写入形如 "2026.1.0-..." 的版本串。
+ *   yolo_openvino_load_model 内部已自动调用。
+ *===========================================================================*/
+YOLO_CAPI_API int yolo_openvino_check_runtime(char *version, int version_len);
+
+/*=============================================================================
  * 释放模型句柄（等价于 HALCON 侧 handle 的析构）
  *===========================================================================*/
 YOLO_CAPI_API void yolo_model_destroy(YoloModel model);

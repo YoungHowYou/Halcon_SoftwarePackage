@@ -74,7 +74,7 @@ endif()
 # ---- tests ----
 if(CVF_BUILD_TESTS)
   enable_testing()
-  foreach(_t IN ITEMS test_m8_ransac test_m9_measure)
+  foreach(_t IN ITEMS test_m8_ransac test_m9_measure test_m10_circle_measure test_m11_circle_fit test_m12_plane_fit)
     add_executable(${_t} tests/${_t}.cpp)
     target_link_libraries(${_t} PRIVATE cv_flow)
     add_test(NAME ${_t} COMMAND ${_t})

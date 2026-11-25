@@ -4,7 +4,16 @@
   "description": "HALCON SoftwarePackage Extension — Modbus, MySQL, SQLite, spdlog, OpenCV, exiv2",
   "builtin-baseline": "4dbd4a48908ff48d26b3cf063f8c9e1da5759185",
   "dependencies": [
-    "opencv4",
+    {
+      "name": "opencv4",
+      "default-features": false,
+      "features": [
+        "jpeg",
+        "png",
+        "tiff",
+        "webp"
+      ]
+    },
     {
       "name": "openvino",
       "default-features": false,
@@ -26,5 +35,12 @@
     "eigen3",
     "armadillo",
     "muparser"
+  ],
+  "overrides": [
+    {
+      "name": "opencv4",
+      "version": "4.5.1",
+      "port-version": 1
+    }
   ]
 }

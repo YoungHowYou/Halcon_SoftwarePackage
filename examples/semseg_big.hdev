@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+<procedure name="main">
+<interface/>
+<body>
+<c>* ResUNet34 语义分割——大图 Halo 滑窗示例（4096x4096 产线图）</c>
+<c>* 每窗只取中心去 Halo 有效区，重叠处概率累加平均；单线程，用于验证滑窗拼接路径。</c>
+<l>dev_update_off ()</l>
+<l>ModelPath := 'C:/Users/haoyu.yang/Desktop/source/Halcon_Extension/Halcon_SoftwarePackage/examples/resunet34/semseg_640_int8.xml'</l>
+<l>create_dict (HD)</l>
+<l>set_dict_tuple (HD, '工程路径', ModelPath)</l>
+<l>set_dict_tuple (HD, '使用设备', 'CPU')</l>
+<l>semseg_load_model (HD, ModelHandle)</l>
+<l>get_dict_tuple (HD, 'Stride', Stride)</l>
+<l>if (Stride != 640)</l>
+<l>    throw ('Stride 默认值异常: ' + Stride)</l>
+<l>endif</l>
+<c></c>
+<c>* 大图：Halo=64 有效区 512，stride=640 时有效区间有 128px 空隙，</c>
+<c>* 因此大图滑窗应显式给 Stride=480（重叠 160 > 2*halo=128，无缝覆盖）</c>
+<l>set_dict_tuple (HD, 'Stride', 480)</l>
+<l>semseg_load_model (HD, ModelHandleBig)</l>
+<l>get_dict_tuple (HD, 'Stride', Stride480)</l>
+<l>if (Stride480 != 480)</l>
+<l>    throw ('Stride 显式覆盖异常: ' + Stride480)</l>
+<l>endif</l>
+<c></c>
+<l>read_image (Image, 'C:/Users/haoyu.yang/Desktop/data/绵阳炘晧隐裂检测_20260704_full_project/images/00031cb6_a61d9839891040f185f36ec805b0ddb5.bmp')</l>
+<l>get_image_size (Image, IW, IH)</l>
+<l>if (IW != 4096 or IH != 4096)</l>
+<l>    throw ('产线图尺寸异常: ' + IW + 'x' + IH)</l>
+<l>endif</l>
+<l>rgb1_to_gray (Image, Gray)</l>
+<l>set_dict_object (Gray, HD, 'InputImage')</l>
+<l>semseg_predict (ModelHandleBig, HD)</l>
+<l>get_dict_object (LabelImage, HD, 'LabelImage')</l>
+<c></c>
+<c>* 校验：与原图同尺寸、像素值在 0..类别数 之间</c>
+<l>get_image_size (LabelImage, LW, LH)</l>
+<l>if (LW != IW or LH != IH)</l>
+<l>    throw ('LabelImage 尺寸异常: ' + LW + 'x' + LH + ' 应为 ' + IW + 'x' + IH)</l>
+<l>endif</l>
+<l>min_max_gray (LabelImage, LabelImage, 0, MinGray, MaxGray, Range)</l>
+<l>if (MaxGray &gt; 3)</l>
+<l>    throw ('LabelImage 像素值越界: ' + MaxGray)</l>
+<l>endif</l>
+<l>threshold (LabelImage, Foreground, 1, 255)</l>
+<l>count_obj (Foreground, NumRegions)</l>
+<l>area_center (Foreground, Area, Row, Column)</l>
+<l>Ratio := Area / real(LW * LH)</l>
+<l>ResultStr := 'semseg_big DONE  ' + IW + 'x' + IH + '  前景占比=' + Ratio + '  前景区域=' + NumRegions</l>
+</body>
+<docu id="main">
+<parameters/>
+</docu>
+</procedure>
+</hdevelop>

@@ -1,7 +1,7 @@
 # examples/yolo —— OpenVINO / YOLO26-seg 例程
 
 对应算子：`OpenvinoLoadModel` / `yolo_seg_detect`
-（字典一律用本包的 `hdict_*` 句柄，不是 HALCON 原生 `create_dict`）。
+（字典一律用 HALCON 原生 `create_dict` / `set_dict_tuple` / `set_dict_object`，与 halconLite 扩展包接口一致）。
 
 ## 需要自己放的模型文件
 

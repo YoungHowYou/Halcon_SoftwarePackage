@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+<procedure name="main">
+<interface/>
+<body>
+<c>* ResUNet34 语义分割——INT8 模型例程（seg_core / OpenVINO / NNCF PTQ）</c>
+<c>* 模型: semseg_640_int8.xml（mc3 多分类导出 + INT8 量化，真实缺陷中心 patch 校准）</c>
+<c>*   通道 0=背景, 1=crack(隐裂), 2=chip(崩边), 3=notch(缺口)</c>
+<c>* 与 FP32 例程（semseg_demo_fp32.hdev）同图同阈值，可对拍精度损失。</c>
+<l>dev_update_off ()</l>
+<l>ModelPath := './resunet34/semseg_640_int8.xml'</l>
+<l>create_dict (HD)</l>
+<l>set_dict_tuple (HD, '工程路径', ModelPath)</l>
+<l>set_dict_tuple (HD, '使用设备', 'CPU')</l>
+<l>semseg_load_model (HD, ModelHandle)</l>
+<l>get_dict_tuple (HD, '宽', Width)</l>
+<l>get_dict_tuple (HD, '高', Height)</l>
+<l>get_dict_tuple (HD, '类别数', NumClasses)</l>
+<l>if (Width != 640 or Height != 640 or NumClasses != 3)</l>
+<l>    throw ('模型元数据异常: ' + Width + 'x' + Height + ', 类别数=' + NumClasses)</l>
+<l>endif</l>
+<c></c>
+<l>read_image (ImageColor, 'C:/Users/haoyu.yang/Desktop/source/MMSegmentation_young/test_data/images/0358ba237a9b4f4081862f4f2f49de68.png')</l>
+<l>rgb1_to_gray (ImageColor, Image)</l>
+<l>set_dict_object (Image, HD, 'InputImage')</l>
+<l>semseg_predict (ModelHandle, HD)</l>
+<l>get_dict_object (LabelImage, HD, 'LabelImage')</l>
+<c></c>
+<l>get_image_size (LabelImage, LW, LH)</l>
+<l>get_image_type (LabelImage, LType)</l>
+<l>if (LW != 640 or LH != 640 or LType != 'uint2')</l>
+<l>    throw ('LabelImage 异常: ' + LW + 'x' + LH + ' ' + LType)</l>
+<l>endif</l>
+<l>min_max_gray (LabelImage, LabelImage, 0, MinGray, MaxGray, Range)</l>
+<l>if (MaxGray &gt; NumClasses)</l>
+<l>    throw ('LabelImage 像素值越界: ' + MaxGray)</l>
+<l>endif</l>
+<c></c>
+<c>* GT 对拍（mask 像素值 1=crack 2=chip 3=notch，与 label 类号一致）</c>
+<l>read_image (GTImage, 'C:/Users/haoyu.yang/Desktop/source/MMSegmentation_young/test_data/masks/0358ba237a9b4f4081862f4f2f49de68.png')</l>
+<l>threshold (GTImage, GTFG, 1, 3)</l>
+<l>threshold (LabelImage, PredFG, 1, 3)</l>
+<l>area_center (GTFG, GTArea, R1, C1)</l>
+<l>area_center (PredFG, PredArea, R2, C2)</l>
+<l>intersection (PredFG, GTFG, Inter)</l>
+<l>area_center (Inter, InterArea, R3, C3)</l>
+<l>Dice := 2.0 * InterArea / real(GTArea + PredArea)</l>
+<l>if (Dice &lt; 0.4)</l>
+<l>    throw ('INT8 Dice 过低: ' + Dice)</l>
+<l>endif</l>
+<l>ClassAreas := []</l>
+<l>for K := 1 to NumClasses by 1</l>
+<l>    threshold (LabelImage, ClassReg, K, K)</l>
+<l>    area_center (ClassReg, A, R4, C4)</l>
+<l>    ClassAreas := [ClassAreas, A]</l>
+<l>endfor</l>
+<l>ResultStr := 'semseg_int8 DONE  Dice=' + Dice + '  各类面积=' + ClassAreas</l>
+</body>
+<docu id="main">
+<parameters/>
+</docu>
+</procedure>
+</hdevelop>

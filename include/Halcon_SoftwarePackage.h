@@ -1,4 +1,4 @@
-﻿#include "Halcon.h"
+#include "Halcon.h"
 #if defined(_WIN32) || defined(_WIN64)
 #define EXPORTS_API __declspec(dllexport)
 #else
@@ -87,11 +87,16 @@ extern EXPORTS_API Herror HCcv_affine_trans_image(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_write_image(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_mat_mul(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_median_blur(Hproc_handle proc_handle);
+extern EXPORTS_API Herror HCcv_resize(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_reshape(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_filter2d(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_gaussian_kernel(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_sep_filter2d(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_measure_pos(Hproc_handle proc_handle);
+extern EXPORTS_API Herror HCcv_circle_measure_pos(Hproc_handle proc_handle);
+extern EXPORTS_API Herror HCcv_circle_fit(Hproc_handle proc_handle);
+extern EXPORTS_API Herror HCcv_plane_fit(Hproc_handle proc_handle);
+extern EXPORTS_API Herror HCcv_plane_fit_multi(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_blur(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_subtract(Hproc_handle proc_handle);
 extern EXPORTS_API Herror HCcv_add(Hproc_handle proc_handle);
@@ -203,6 +208,12 @@ extern EXPORTS_API Herror Hjson_to_param(Hproc_handle proc_handle);
 /* ---- OpenVINO / YOLO26-seg 模块（原 Halcon_YouloBe 包并入；算法在 yolo_core/） ---- */
 extern EXPORTS_API Herror Hopenvino_load_model(Hproc_handle proc_handle);
 extern EXPORTS_API Herror Hyolo_seg_detect(Hproc_handle proc_handle);
+/* ---- OpenVINO / ResUNet34 语义分割模块（算法在 seg_core/） ---- */
+extern EXPORTS_API Herror Hsemseg_load_model(Hproc_handle proc_handle);
+extern EXPORTS_API Herror Hsemseg_predict(Hproc_handle proc_handle);
+/* ---- TensorRT / ResUNet34 语义分割模块（ONNX → engine 编译缓存，算法在 seg_core/） ---- */
+extern EXPORTS_API Herror Hsemseg_trt_load_model(Hproc_handle proc_handle);
+extern EXPORTS_API Herror Hsemseg_trt_predict(Hproc_handle proc_handle);
 #pragma endregion
 
 /* ---- ParmUI 模块：parm_ui（参数配置窗口，Dear ImGui + GLFW） ---- */

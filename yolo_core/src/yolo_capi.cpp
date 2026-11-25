@@ -16,6 +16,8 @@
 #include "hdict_core.h"
 #include "json.hpp"
 
+#include <windows.h>   // __try/__except（delay-load 的 SEH）+ GetExceptionCode
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <utility>
@@ -142,6 +144,63 @@ void WriteResults(const DictPtr& dict, const std::vector<yolo::Detection>& resul
 }  // namespace
 
 /*===========================================================================
+ * OpenVINO 运行时自检
+ *   openvino.dll 是 linker /DELAYLOAD 的：进程加载扩展包时完全不碰它，
+ *   第一次调用 OpenVINO API 才真正 LoadLibrary。失败时 delayimp 抛的是
+ *   **SEH 异常**（码 0xC06D0000 | Win32 码：126 缺 DLL / 127 缺导出符号），
+ *   catch(...) 捕不到 ⇒ 必须 __try/__except 接住，否则会把 HDevelop 打挂。
+ *   这里主动调一次只读的 ov::get_openvino_version()：能加载 + 能解析符号才算可用。
+ *   注意 __try 所在函数不能有需要析构的局部对象（MSVC C2712），故只传裸指针。
+ *=========================================================================*/
+namespace {
+
+int FilterDelayLoad(unsigned code, PEXCEPTION_POINTERS, int *delay_err) noexcept
+{
+    if ((code & 0xFFFF0000u) != 0xC06D0000u) return EXCEPTION_CONTINUE_SEARCH;
+    if (delay_err != nullptr) *delay_err = (int)(code & 0xFFFFu);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+int ProbeOpenVino(const char **build_number, int *delay_err) noexcept
+{
+    int ok = 0;
+    __try
+    {
+        const ov::Version v = ov::get_openvino_version();
+        if (build_number != nullptr) *build_number = v.buildNumber;
+        ok = 1;
+    }
+    __except (FilterDelayLoad(GetExceptionCode(), GetExceptionInformation(), delay_err))
+    {
+        ok = 0;
+    }
+    return ok;
+}
+
+}  // namespace
+
+int yolo_openvino_check_runtime(char *version, int version_len)
+{
+    int delay_err = 0;
+    const char *ver = nullptr;
+    if (!ProbeOpenVino(&ver, &delay_err)) {
+        if (delay_err == 126)
+            return Fail(YOLO_ERR_LOAD_MODEL,
+                        "找不到 OpenVINO 运行时 openvino.dll——请把 OpenVINO 的 DLL 目录"
+                        "（本包为 <包目录>\\bin\\openvino）加进 PATH");
+        if (delay_err == 127)
+            return Fail(YOLO_ERR_LOAD_MODEL,
+                        "已加载的 openvino.dll 与本包编译时的版本不匹配（缺少导出符号）"
+                        "——请换成与本包一致的 OpenVINO 运行时");
+        return Fail(YOLO_ERR_LOAD_MODEL, "OpenVINO 运行时 openvino.dll 加载失败");
+    }
+    if (version != nullptr && version_len > 0) {
+        std::snprintf(version, (size_t)version_len, "%s", ver != nullptr ? ver : "");
+    }
+    return YOLO_OK;
+}
+
+/*===========================================================================
  * OpenvinoLoadModel(::DictHandle:Handle)
  *=========================================================================*/
 int yolo_openvino_load_model(YoloDict dict, YoloModel* model)
@@ -156,6 +215,13 @@ int yolo_openvino_load_model(YoloDict dict, YoloModel* model)
         return Fail(YOLO_ERR_DICT_KEY, "字典缺少 '工程路径'（模型 .xml 路径）");
     if (!GetString(d, YOLO_DICT_DEVICE, device))
         return Fail(YOLO_ERR_DICT_KEY, "字典缺少 '使用设备'（CPU / GPU / NPU）");
+
+    /* OpenVINO 是 delay-load：先探测一次，缺 DLL / 版本不符时给可读原因，
+     * 而不是让 delay-load 的 SEH 异常穿出去（catch(...) 接不住）。*/
+    {
+        const int rc = yolo_openvino_check_runtime(nullptr, 0);
+        if (rc != YOLO_OK) return rc;
+    }
 
     // 异常兜底：本文件是纯 C 接口（extern "C"），异常绝不能穿出 C ABI
     try {

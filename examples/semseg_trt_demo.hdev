@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+<procedure name="main">
+<interface/>
+<body>
+<c>* ResUNet34 语义分割——TensorRT 例程（seg_core / ONNX → engine 编译缓存）</c>
+<c>* 模型: ./resunet34/best..onnx（1x3x544x544 输入，通道 0=背景, 1..3=前景类）</c>
+<c>* 首次运行会把 ONNX 编译成 engine（几秒到几十秒），成功后存到 ONNX 同目录；</c>
+<c>* 之后再跑直接反序列化（'引擎新建' = 0）。推理策略与 OpenVINO 例程完全一致。</c>
+<c>* 需要：装好 TensorRT 并把 nvinfer_*.dll / nvonnxparser_*.dll / cudart64_*.dll 加进 PATH。</c>
+<l>dev_update_off ()</l>
+<l>ModelPath := './resunet34/best..onnx'</l>
+<l>create_dict (HD)</l>
+<l>set_dict_tuple (HD, '工程路径', ModelPath)</l>
+<l>set_dict_tuple (HD, '使用设备', 'GPU')</l>
+<l>set_dict_tuple (HD, 'Halo', 16)</l>
+<l>* set_dict_tuple (HD, '精度', 'FP16')</l>
+<l>semseg_trt_load_model (HD, ModelHandle)</l>
+<l>get_dict_tuple (HD, '宽', Width)</l>
+<l>get_dict_tuple (HD, '高', Height)</l>
+<l>get_dict_tuple (HD, '类别数', NumClasses)</l>
+<l>get_dict_tuple (HD, '类别名', ClassNames)</l>
+<l>get_dict_tuple (HD, '引擎新建', EngineNew)</l>
+<l>get_dict_tuple (HD, '引擎文件', EngineFile)</l>
+<l>if (Width != 544 or Height != 544 or NumClasses != 3)</l>
+<l>    throw ('模型元数据异常: ' + Width + 'x' + Height + ', 类别数=' + NumClasses)</l>
+<l>endif</l>
+<l>read_image (Image, 'C:/Users/haoyu.yang/Desktop/BottomMultiChannelImage.png')</l>
+<l>get_image_size (Image, ImgW, ImgH)</l>
+<l>set_dict_object (Image, HD, 'InputImage')</l>
+<l>semseg_trt_predict (ModelHandle, HD)</l>
+<l>get_dict_object (LabelImage, HD, 'LabelImage')</l>
+<l>threshold (LabelImage, Regions, 1, 3)</l>
+<c></c>
+<l>get_image_size (LabelImage, LW, LH)</l>
+<l>get_image_type (LabelImage, LType)</l>
+<l>if (LW != ImgW or LH != ImgH or LType != 'uint2')</l>
+<l>    throw ('LabelImage 异常: ' + LW + 'x' + LH + ' ' + LType)</l>
+<l>endif</l>
+<l>min_max_gray (LabelImage, LabelImage, 0, MinGray, MaxGray, Range)</l>
+<l>if (MaxGray &gt; NumClasses)</l>
+<l>    throw ('LabelImage 像素值越界: ' + MaxGray)</l>
+<l>endif</l>
+<l>ResultStr := 'semseg_trt DONE  引擎新建=' + EngineNew + '  ' + EngineFile + '  类别=' + ClassNames + '  最大类号=' + MaxGray</l>
+</body>
+<docu id="main">
+<parameters/>
+</docu>
+</procedure>
+</hdevelop>

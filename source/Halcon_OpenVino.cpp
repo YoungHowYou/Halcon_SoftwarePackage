@@ -5,9 +5,10 @@
 
 #include "Halcon_Def.h"
 #include "Halcon_SoftwarePackage.h"  // 本算子函数的 extern "C" 声明（C 侧包装按 C 名字引用）
-#include "Halcon_DictObject.h"      // HDict 里“算子产出对象”的引用载荷（见该头文件说明）
+#include "Halcon_DictObject.h"      // 原生 dict 边界桥（NativeDict）+ 算子产出对象的引用载荷
 #include "HalconCpp.h"             // HObject / HTuple / 算子调用（本包 Halcon_Def.h 只带 C 接口）
 #include "yolo/yolo_capi.h"        // yolo_core 的字典式 C 接口（HALCON-free，与算子 1:1）
+#include "seg/seg_capi.h"          // seg_core 的字典式 C 接口（HALCON-free，与算子 1:1）
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -18,8 +19,10 @@
 
 using namespace HalconCpp;
 
-// 算子的字典参数就是 HDict 句柄（句柄里直接装 hdict_core 的 DictPtr）：本文件不做
-// 字典镜像，HDict 的 dictPtr 原样喂给 yolo_capi —— 算子与 C 接口读写同一个字典。
+// 算子的字典参数是 **HALCON 原生 dict**（HDevelop 里 create_dict 建的那个，与 halconLite
+// 扩展包一致）；supply 用 HDictObj::NativeDict 在边界上把它搬成 hdict_core 的 DictPtr，
+// 于是 yolo_capi —— 算子与 C 接口读写同一个字典（内部表示，脚本侧看不到）。
+// 算子返回前 NativeDict 析构，把新增/改动过的键回写进调用方 dict。
 // 模型加载 / 输出格式识别 / argmax / NMS / 缩放 / 滑窗 / 掩膜 全在 yolo_core 库内。
 //
 // 对象载荷（同一个键，两侧各自的自然类型，就地在字典里转换）：
@@ -37,16 +40,19 @@ extern "C"
 
     typedef struct
     {
-        YoloModel OpenVINOModels;   // yolo_capi 的模型句柄（void*）
+        YoloModel OpenVINOModels;   // yolo_capi 的模型句柄（void*；nullptr = 非 yolo 模型）
+        SegModel  SegModels;        // seg_capi 的模型句柄（void*；nullptr = 非 seg 模型）
         HTuple    Keeper;           // 原生 dict：算子产出对象的保活容器（见 StoreHObject）
-        OpenvinoMutex Mtx;          // 句柄级互斥：yolo::Model 内只有一个 ov::InferRequest，
-                                    // 同一句柄不能并发调用（见 README「线程安全」）
+        OpenvinoMutex Mtx;          // 句柄级互斥：yolo::Model / seg::Model 内只有一个
+                                    // ov::InferRequest，同一句柄不能并发调用（见 README「线程安全」）
     } OpenvinoHUserHandleData;
 
     static Herror OpenvinoHUserHandleDestructor(Hproc_handle ph, OpenvinoHUserHandleData *data)
     {
         if (data->OpenVINOModels) yolo_model_destroy(data->OpenVINOModels);
         data->OpenVINOModels = nullptr;
+        if (data->SegModels) seg_model_destroy(data->SegModels);
+        data->SegModels = nullptr;
         data->Keeper.~HTuple();   // HAlloc 原始内存：HTuple 需显式析构（释放保活 dict 句柄）
         data->Mtx.~OpenvinoMutex();
         return HFree(ph, data);
@@ -261,14 +267,16 @@ static bool ConvertResultObjects(const DictPtr &dict, HTuple &keeper)
 Herror Hopenvino_load_model(Hproc_handle proc_handle)
 try
 {
-    // 输入控制 1 = HDict（字典就是 hdict：句柄里的 dictPtr 就是 yolo_capi 的 YoloDict）
-    Def_INHDictObjectShared(1, pDict);
-    if (!pDict->dictPtr) return 10000 * H__LINE__;
+    // 输入控制 1 = 字典（HALCON 原生 dict）：边界桥搬成内部 hdict::Dict，
+    //   传 &dict 给 capi（YoloDict 实为 DictPtr*）
+    HDictObj::NativeDict native(proc_handle, 1);
+    if (!native.ok()) return 10000 * H__LINE__;
+    DictPtr dict = native.dict();
 
     // 调 C 接口（等价 OpenvinoLoadModel 算子）：'工程路径' / '使用设备' 由它在字典里读，
     // 模型输入尺寸也会写回同一字典的 '宽' / '高'
     YoloModel model = nullptr;
-    if (yolo_openvino_load_model(pDict->dictPtr, &model) != YOLO_OK || model == nullptr)
+    if (yolo_openvino_load_model(&dict, &model) != YOLO_OK || model == nullptr)
     {
         // 把 C 接口（OpenVINO 原文）的错误原因带进 HALCON 的错误文本，别只给错误码
         return FailWithText(proc_handle, 10000 * H__LINE__, yolo_last_error());
@@ -277,6 +285,7 @@ try
     // 存句柄（HAlloc 是原始内存，字段必须显式赋值）
     Def_OUTOpenvinoObject(1, handle_data);
     OUTOpenvinoObject(handle_data)->OpenVINOModels = model;
+    OUTOpenvinoObject(handle_data)->SegModels = nullptr;
 
     // 原生 dict 保活容器（算子产出对象用，见 StoreHObject）
     new (&(OUTOpenvinoObject(handle_data)->Keeper)) HTuple();
@@ -343,12 +352,12 @@ catch (...)
 Herror Hyolo_seg_detect(Hproc_handle proc_handle)
 try
 {
-    // 输入控制 1 = Handle（模型句柄），2 = HDict
+    // 输入控制 1 = Handle（模型句柄），2 = 字典（HALCON 原生 dict）
     Def_INOpenvinoObject(1, handle_data);
-    Def_INHDictObjectShared(2, pDict);
-    if (!pDict->dictPtr) return 10000 * H__LINE__;
+    HDictObj::NativeDict native(proc_handle, 2);
+    if (!native.ok()) return 10000 * H__LINE__;
 
-    DictPtr dict = HDictGetDict(pDict);
+    DictPtr dict = native.dict();
 
     // 同一句柄串行（模型内只有一个 ov::InferRequest）
     std::lock_guard<OpenvinoMutex> guard(handle_data->Mtx);
@@ -361,7 +370,7 @@ try
 
     // 2. 调 C 接口（等价 yolo_seg_detect 算子）：阈值 / 窗口尺寸 / 滑窗步长由它在字典里读，
     //    输出格式自动识别 / argmax / NMS / 缩放 / 滑窗 / 掩膜也在 yolo_core 库内
-    if (yolo_seg_detect(handle_data->OpenVINOModels, pDict->dictPtr) != YOLO_OK)
+    if (yolo_seg_detect(handle_data->OpenVINOModels, &dict) != YOLO_OK)
     {
         // 带上 C 接口的具体原因（含失败窗口数 / OpenVINO 异常文本）
         return FailWithText(proc_handle, 10000 * H__LINE__, yolo_last_error());
@@ -393,4 +402,141 @@ catch (const std::exception &e)
 catch (...)
 {
     return FailWithText(proc_handle, 30052, "Hyolo_seg_detect: unknown C++ exception");
+}
+
+/*=============================================================================
+ * 算子: semseg_load_model(::DictHandle:Handle)
+ *
+ * ResUNet34 语义分割模型加载（算法本体在 seg_core/seg::Model）：
+ *   字典读 '工程路径' / '使用设备' / 'Halo' / 'Stride' / '阈值'，
+ *   写回 '宽' / '高' / '类别数' / '类别名' / '类号' / '阈值'（逐类展开）。
+ *   Halo/Stride/默认阈值加载后固化进句柄，推理期不可改。
+ *===========================================================================*/
+Herror Hsemseg_load_model(Hproc_handle proc_handle)
+try
+{
+    // 输入控制 1 = 字典（HALCON 原生 dict）：边界桥搬成内部 hdict::Dict，
+    //   传 &dict 给 capi（SegDict 实为 DictPtr*）
+    HDictObj::NativeDict native(proc_handle, 1);
+    if (!native.ok()) return 10000 * H__LINE__;
+    DictPtr dict = native.dict();
+
+    // 调 C 接口（等价 semseg_load_model 算子）：'工程路径' / '使用设备' / 'Halo' /
+    // 'Stride' / '阈值' 由它在字典里读，模型输入尺寸与类别信息写回同一字典
+    SegModel model = nullptr;
+    if (seg_openvino_load_model(&dict, &model) != SEG_OK || model == nullptr)
+    {
+        // 把 C 接口（OpenVINO 原文）的错误原因带进 HALCON 的错误文本，别只给错误码
+        return FailWithText(proc_handle, 10000 * H__LINE__, seg_last_error());
+    }
+
+    // 存句柄（HAlloc 是原始内存，两个模型字段必须都显式赋值，析构函数会分别销毁）
+    Def_OUTOpenvinoObject(1, handle_data);
+    OUTOpenvinoObject(handle_data)->OpenVINOModels = nullptr;
+    OUTOpenvinoObject(handle_data)->SegModels = model;
+
+    // 原生 dict 保活容器 + 句柄级互斥量（同 Hopenvino_load_model）
+    new (&(OUTOpenvinoObject(handle_data)->Keeper)) HTuple();
+    new (&(OUTOpenvinoObject(handle_data)->Mtx)) OpenvinoMutex();
+    try
+    {
+        CreateDict(&OUTOpenvinoObject(handle_data)->Keeper);
+    }
+    catch (...)
+    {
+        return 10000 * H__LINE__;
+    }
+
+    return H_MSG_TRUE;
+}
+catch (HalconCpp::HException &e)
+{
+    const Herror code = e.ErrorCode();
+    if (code != H_MSG_TRUE) return code;
+    const char *msg = e.ErrorMessage();
+    return FailWithText(proc_handle, 30050,
+                        msg != nullptr && *msg != '\0' ? msg : "HALCON C++ exception");
+}
+catch (const std::exception &e)
+{
+    return FailWithText(proc_handle, 30051, e.what());
+}
+catch (...)
+{
+    return FailWithText(proc_handle, 30052, "Hsemseg_load_model: unknown C++ exception");
+}
+
+/*=============================================================================
+ * 算子: semseg_predict(::Handle,DictHandle:)
+ *
+ * ResUNet34 语义分割推理（算法本体在 seg_core/seg::Model）：
+ *   字典读 'InputImage' / '阈值'（选填，覆盖加载时的逐类默认），
+ *   写回 'LabelImage'（uint2，0=背景，像素值=类号，与 '类号' 键一一对应）。
+ *   小图（<= 模型输入）不启用滑窗：等于直送，小于补黑后裁回；
+ *   大图按固化步长滑窗，每窗只取中心去 Halo 有效区，重叠处概率累加平均。
+ *===========================================================================*/
+Herror Hsemseg_predict(Hproc_handle proc_handle)
+try
+{
+    // 输入控制 1 = Handle（模型句柄），2 = HDict
+    Def_INOpenvinoObject(1, handle_data);
+    if (!handle_data->SegModels)
+        return FailWithText(proc_handle, 10000 * H__LINE__,
+                            "句柄不是 semseg_load_model 产出的分割模型句柄");
+    HDictObj::NativeDict native(proc_handle, 2);
+    if (!native.ok()) return 10000 * H__LINE__;
+
+    DictPtr dict = native.dict();
+
+    // 同一句柄串行（模型内只有一个 ov::InferRequest）
+    std::lock_guard<OpenvinoMutex> guard(handle_data->Mtx);
+
+    // 1. 字典里的 InputImage 归一化成 cv::Mat（与 yolo 侧同一套约定）
+    std::shared_ptr<cv::Mat> image;
+    std::string img_err;
+    if (!NormalizeInputImage(dict, image, img_err))
+        return FailWithText(proc_handle, 10000 * H__LINE__, img_err.c_str());
+
+    // 2. 调 C 接口（等价 semseg_predict 算子）：阈值覆盖 / Halo 滑窗 / argmax /
+    //    逐类阈值判定 / 标签图生成 全在 seg_core 库内
+    if (seg_predict(handle_data->SegModels, &dict) != SEG_OK)
+    {
+        return FailWithText(proc_handle, 10000 * H__LINE__, seg_last_error());
+    }
+
+    // 3. LabelImage（CV_16UC1）→ HALCON uint2 图像，写进 HDict 原生仓库保活
+    try
+    {
+        auto label = MLIQMetrics::hdict::get_dict_object_as<std::shared_ptr<cv::Mat>>(
+            dict, SEG_DICT_LABEL_IMAGE);
+        if (label && !label->empty() && label->type() == CV_16UC1)
+        {
+            HObject ho_LabelImage;
+            GenImage1(&ho_LabelImage, "uint2", label->cols, label->rows, (int64)label->data);
+            if (!HDictObj::WriteObject(dict, SEG_DICT_LABEL_IMAGE, ho_LabelImage))
+                return 10000 * H__LINE__;
+        }
+    }
+    catch (...)
+    {
+        return 10000 * H__LINE__;
+    }
+
+    return H_MSG_TRUE;
+}
+catch (HalconCpp::HException &e)
+{
+    const Herror code = e.ErrorCode();
+    if (code != H_MSG_TRUE) return code;
+    const char *msg = e.ErrorMessage();
+    return FailWithText(proc_handle, 30050,
+                        msg != nullptr && *msg != '\0' ? msg : "HALCON C++ exception");
+}
+catch (const std::exception &e)
+{
+    return FailWithText(proc_handle, 30051, e.what());
+}
+catch (...)
+{
+    return FailWithText(proc_handle, 30052, "Hsemseg_predict: unknown C++ exception");
 }

@@ -1,5 +1,9 @@
 Handle,HDict:userextensions:UserExtensions:
 HDict,Handle:userextensions:UserExtensions:
+Handle,HDict:userextensions:UserExtensions:
+HDict,Handle:userextensions:UserExtensions:
+Handle,HDict:userextensions:UserExtensions:
+HDict,Handle:userextensions:UserExtensions:
 Json,Competence,JsonOut,Cancelled:userextensions:UserExtensions:
 HParam,Json:userextensions:UserExtensions:
 HParam:userextensions:UserExtensions:
@@ -126,6 +130,11 @@ imageA,imageB,imageOut,dtype:userextensions:UserExtensions:
 Kernel,ksize,sigma:userextensions:UserExtensions:
 image,kernelX,kernelY,imageOut,ddepth,anchorX,anchorY,delta,borderType:userextensions:UserExtensions:
 image,imageOut,lowerb,upperb:userextensions:UserExtensions:
+Row,Column,RansacThresh,MaxIters,Confidence,MinInliers,SigmaMult,MaxSigmaIters,RefineLS,MaxLSIters,LSTol,Seed,CenterRow,CenterColumn,Radius,InlierCount,Rms:userextensions:UserExtensions:
+image,CenterRow,CenterColumn,Radius,NumPoints,AngleStart,AngleExtent,Length1,Length2,Sigma,Threshold,Transition,Row,Column,Amplitude,Angle:userextensions:UserExtensions:
+X,Y,Z,DistThresh,MaxIters,Confidence,GeometricDist,RefineRounds,Seed,A,B,C,InlierCount,Inliers:userextensions:UserExtensions:
+X,Y,Z,DistThresh,MaxIters,Confidence,GeometricDist,RefineRounds,Seed,MaxPlanes,MinInlierFrac,A,B,C,InlierCount,NumPlanes:userextensions:UserExtensions:
+image,imageOut,width,height,fx,fy,interpolation:userextensions:UserExtensions:
 handle,result:userextensions:UserExtensions:
 handle,sql,errmsg:userextensions:UserExtensions:
 host,user,passwd,db,port,unix_socket,client_flag,handle,errmsg:userextensions:UserExtensions:

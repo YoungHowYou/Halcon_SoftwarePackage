@@ -1,4 +1,4 @@
-/*=============================================================================
+﻿/*=============================================================================
  * Halcon_OpenCV.cpp — HALCON OpenCV & exiv2 Extension Operators
  * 从 Halcon_YouloBe 迁移的非 OpenVINO 功能
  *
@@ -19,6 +19,7 @@
 #include <iostream>
 #include <opencv2/opencv.hpp>
 #include "cvflow/measure.hpp"
+#include "cvflow/fit.hpp"
 #include "cvflow/features.hpp"
 #include "cvflow/roi_arith.hpp"
 #include "HalconCpp.h"
@@ -37,8 +38,8 @@
 #include <limits>   // std::numeric_limits（cv_divide 的除零 / 非有限值保护）
 #include <exiv2/exiv2.hpp>
 #include "Halcon_SoftwarePackage.h"
-#include "Halcon_Def.h"            // HDict 句柄宏（Def_INHDictObject / HDictGetDict）
-#include "Halcon_DictObject.h"     // HDictObj 对象 / 元组小工具
+#include "Halcon_Def.h"            // 本包的 HALCON C 接口封装
+#include "Halcon_DictObject.h"     // HDictObj：原生 dict 边界桥 / 对象、元组小工具
 
 #if !defined(_WIN32) && !defined(_WIN64)
   typedef int64_t  INT64;
@@ -103,6 +104,28 @@ static Herror fetch_long(Hproc_handle ph, INT4_8 par, long& out)
     HGetSPar(ph, par, LONG_PAR, &p, 1);
     out = p.par.l;
     return H_MSG_TRUE;
+}
+/* 读"实数或整数"控制参数（DEF type_list: real,integer；整数以 LONG_PAR 到达，
+ * CONV_CAST 统一成 double）。返回 false 表示取不到该参数。 */
+static bool fetch_double(Hproc_handle ph, INT4_8 par, double& out)
+{
+    double const* p = nullptr;
+    INT4_8 n = 0;
+    if (HPGetPElemD(ph, par, CONV_CAST, &p, &n) != H_MSG_TRUE) return false;
+    if (n < 1 || p == nullptr) return false;
+    out = p[0];
+    return true;
+}
+
+/* 读整数控制参数（CONV_CAST 兼容 36.0 这类整值实数） */
+static bool fetch_int(Hproc_handle ph, INT4_8 par, long& out)
+{
+    INT4_8 const* p = nullptr;
+    INT4_8 n = 0;
+    if (HPGetPElemL(ph, par, CONV_CAST, &p, &n) != H_MSG_TRUE) return false;
+    if (n < 1 || p == nullptr) return false;
+    out = (long)p[0];
+    return true;
 }
 
 /* 读取枚举参数：字符串按表映射（大小写不敏感），数值字符串/整数直用。
@@ -221,9 +244,9 @@ try
 {
     HCkNoObj(proc_handle);
     HAllocStringMem(proc_handle, 1024);
-    Def_INHDictObjectShared(1, pData);
-    DictPtr d = HDictGetDict(pData);
-    if (!d) return H__LINE__ * 10000;
+    HDictObj::NativeDict native(proc_handle, 1);   // 字典参数 = HALCON 原生 dict（create_dict 建）
+    if (!native.ok()) return H__LINE__ * 10000;
+    DictPtr d = native.dict();
 
     HObject iMAGE, dstiMAGE, MapXiMAGE, MapYiMAGE;
     if (!HDictObj::ReadObject(d, "InputImage", iMAGE))   return H__LINE__ * 10000;
@@ -1060,9 +1083,9 @@ try
 {
     HCkNoObj(proc_handle);
     HAllocStringMem(proc_handle, 1024);
-    Def_INHDictObjectShared(1, pData);
-    DictPtr d = HDictGetDict(pData);
-    if (!d) return H__LINE__ * 10000;
+    HDictObj::NativeDict native(proc_handle, 1);   // 字典参数 = HALCON 原生 dict（create_dict 建）
+    if (!native.ok()) return H__LINE__ * 10000;
+    DictPtr d = native.dict();
 
     HObject ho_InputImage;
     if (!HDictObj::ReadObject(d, "InputImage", ho_InputImage)) return H__LINE__ * 10000;
@@ -1144,9 +1167,9 @@ try
 {
     HCkNoObj(proc_handle);
     HAllocStringMem(proc_handle, 1024);
-    Def_INHDictObjectShared(1, pData);
-    DictPtr d = HDictGetDict(pData);
-    if (!d) return H__LINE__ * 10000;
+    HDictObj::NativeDict native(proc_handle, 1);   // 字典参数 = HALCON 原生 dict（create_dict 建）
+    if (!native.ok()) return H__LINE__ * 10000;
+    DictPtr d = native.dict();
 
     HObject ho_InputImage;
     if (!HDictObj::ReadObject(d, "InputImage", ho_InputImage)) return H__LINE__ * 10000;
@@ -1227,9 +1250,9 @@ try
 {
     HCkNoObj(proc_handle);
     HAllocStringMem(proc_handle, 1024);
-    Def_INHDictObjectShared(1, pData);
-    DictPtr d = HDictGetDict(pData);
-    if (!d) return H__LINE__ * 10000;
+    HDictObj::NativeDict native(proc_handle, 1);   // 字典参数 = HALCON 原生 dict（create_dict 建）
+    if (!native.ok()) return H__LINE__ * 10000;
+    DictPtr d = native.dict();
 
     HObject ho_InputImage;
     if (!HDictObj::ReadObject(d, "InputImage", ho_InputImage)) return H__LINE__ * 10000;
@@ -1309,9 +1332,9 @@ try
 {
     HCkNoObj(proc_handle);
     HAllocStringMem(proc_handle, 1024);
-    Def_INHDictObjectShared(1, pData);
-    DictPtr d = HDictGetDict(pData);
-    if (!d) return H__LINE__ * 10000;
+    HDictObj::NativeDict native(proc_handle, 1);   // 字典参数 = HALCON 原生 dict（create_dict 建）
+    if (!native.ok()) return H__LINE__ * 10000;
+    DictPtr d = native.dict();
 
     HObject ho_DescRef, ho_DescTarget;
     if (!HDictObj::ReadObject(d, "DescriptorsRef", ho_DescRef))       return H__LINE__ * 10000;
@@ -1387,9 +1410,9 @@ try
 {
     HCkNoObj(proc_handle);
     HAllocStringMem(proc_handle, 1024);
-    Def_INHDictObjectShared(1, pData);
-    DictPtr d = HDictGetDict(pData);
-    if (!d) return H__LINE__ * 10000;
+    HDictObj::NativeDict native(proc_handle, 1);   // 字典参数 = HALCON 原生 dict（create_dict 建）
+    if (!native.ok()) return H__LINE__ * 10000;
+    DictPtr d = native.dict();
 
     const std::vector<double> srcRow = HDictObj::JsonToVec(HDictObj::GetTupleOr(d, "SrcRow", nlohmann::json::array()));
     const std::vector<double> srcCol = HDictObj::JsonToVec(HDictObj::GetTupleOr(d, "SrcCol", nlohmann::json::array()));
@@ -1468,9 +1491,9 @@ try
 {
     HCkNoObj(proc_handle);
     HAllocStringMem(proc_handle, 1024);
-    Def_INHDictObjectShared(1, pData);
-    DictPtr d = HDictGetDict(pData);
-    if (!d) return H__LINE__ * 10000;
+    HDictObj::NativeDict native(proc_handle, 1);   // 字典参数 = HALCON 原生 dict（create_dict 建）
+    if (!native.ok()) return H__LINE__ * 10000;
+    DictPtr d = native.dict();
 
     const std::vector<double> srcRow = HDictObj::JsonToVec(HDictObj::GetTupleOr(d, "SrcRow", nlohmann::json::array()));
     const std::vector<double> srcCol = HDictObj::JsonToVec(HDictObj::GetTupleOr(d, "SrcCol", nlohmann::json::array()));
@@ -1988,6 +2011,108 @@ catch (...)
 }
 
 /*=============================================================================
+ * cv_resize — 图像缩放（cv::resize，单通道）
+ *   Width/Height 同时 >0 时作为 dsize；否则按 Fx/Fy 比例缩放（OpenCV 语义：
+ *   dsize 为空才用 fx/fy）。Interpolation 支持字符串枚举或 OpenCV 整数。
+ *   错误码：30001 尺寸/比例非法 / 30002 插值枚举非法 /
+ *           30003 图像类型不支持 / 30004 OpenCV 抛异常
+ *===========================================================================*/
+static const CvEnumEntry kResizeInterpTable[] = {
+    { "nearest",  cv::INTER_NEAREST  },
+    { "linear",   cv::INTER_LINEAR   },
+    { "area",     cv::INTER_AREA     },
+    { "cubic",    cv::INTER_CUBIC    },
+    { "lanczos4", cv::INTER_LANCZOS4 },
+};
+static const size_t kResizeInterpN =
+    sizeof(kResizeInterpTable) / sizeof(kResizeInterpTable[0]);
+
+Herror HCcv_resize(Hproc_handle proc_handle)
+{
+    HAllocStringMem(proc_handle, 1024);  // 字符串枚举读取统一在此分配一次
+    Hkey   in_obj_key, out_obj_key, out_image_key;
+    Himage inimage, outimage;
+    Hcpar  width, height;
+
+    HGetSPar(proc_handle, 1, LONG_PAR, &width, 1);
+    HGetSPar(proc_handle, 2, LONG_PAR, &height, 1);
+
+    double fx = 0.0, fy = 0.0;
+    if (!fetch_double(proc_handle, 3, fx)) return 30001;
+    if (!fetch_double(proc_handle, 4, fy)) return 30001;
+
+    int interpolation = cv::INTER_LINEAR;
+    if (!read_enum_param(proc_handle, 5, kResizeInterpTable, kResizeInterpN, &interpolation))
+        return 30002;
+
+    HGetObj(proc_handle, 1, 1, &in_obj_key);
+    HGetDImage(proc_handle, in_obj_key, 1, &inimage);
+
+    int outW = 0, outH = 0;
+    if (width.par.l > 0 && height.par.l > 0)
+    {
+        outW = (int)width.par.l;
+        outH = (int)height.par.l;
+    }
+    else if (fx > 0.0 && fy > 0.0)
+    {
+        outW = (int)cvRound(fx * inimage.width);
+        outH = (int)cvRound(fy * inimage.height);
+    }
+    else
+    {
+        return 30001;   // dsize 与 fx/fy 不能同时为 0
+    }
+    if (outW <= 0 || outH <= 0) return 30001;
+
+    int   cvType;
+    void* inPixels;
+    switch (inimage.kind)
+    {
+    case BYTE_IMAGE:
+        cvType   = CV_8UC1;
+        inPixels = (void*)inimage.pixel.b;
+        break;
+    case UINT2_IMAGE:
+        cvType   = CV_16UC1;
+        inPixels = (void*)inimage.pixel.u.p;
+        break;
+    case FLOAT_IMAGE:
+        cvType   = CV_32FC1;
+        inPixels = (void*)inimage.pixel.f;
+        break;
+    default:
+        return 30003;   // 仅支持 byte / uint2 / real 单通道图像
+    }
+    cv::Mat imageIn(inimage.height, inimage.width, cvType, inPixels);
+
+    HCkP(HNewImage(proc_handle, &outimage, inimage.kind, outW, outH));
+    void* outPixels;
+    switch (inimage.kind)
+    {
+    case BYTE_IMAGE:  outPixels = (void*)outimage.pixel.b;   break;
+    case UINT2_IMAGE: outPixels = (void*)outimage.pixel.u.p; break;
+    default:          outPixels = (void*)outimage.pixel.f;   break;
+    }
+    cv::Mat imageOut(outH, outW, cvType, outPixels);
+
+    try
+    {
+        cv::resize(imageIn, imageOut, cv::Size(outW, outH), 0.0, 0.0, interpolation);
+    }
+    catch (const cv::Exception&)
+    {
+        return 30004;
+    }
+
+    HCrObj(proc_handle, 1, &out_obj_key);
+    HPutDImage(proc_handle, out_obj_key, 1, &outimage, FALSE, &out_image_key);
+    HPutRect(proc_handle, out_obj_key, outimage.width, outimage.height);
+
+    return H_MSG_TRUE;
+}
+
+/*=============================================================================
  * cv_filter2d — 图像卷积（cv::filter2D）
  *   支持 8 位 / 16 位 / 浮点(real) 单通道图像
  *   kernel: 单通道 real 图像，作为卷积核
@@ -2171,6 +2296,470 @@ catch (const std::exception &e)
 catch (...)
 {
     HSetErrText(const_cast<char *>("HCcv_measure_pos: unknown C++ exception"));
+    return 30052;
+}
+/*=============================================================================
+ * cv_circle_measure_pos — 圆周边缘测量
+ *
+ *   把整圆/圆弧均分为 NumPoints 个采样点，逐点调用一维边缘测量
+ *   （主轴 = 该点圆周角，矩形中心在圆周上），每点命中多条边缘时只保留
+ *   离圆心最远的那条。
+ *
+ *   输入 : image        输入图像（byte / uint2 / real 单通道）
+ *          CenterRow    圆心行坐标
+ *          CenterColumn 圆心列坐标
+ *          Radius       圆周半径
+ *          NumPoints    均分点数
+ *          AngleStart   起始圆周角（弧度）
+ *          AngleExtent  张角（弧度，可为负 = 顺时针）
+ *          Length1      径向半长（透传一维测量）
+ *          Length2      切向半宽
+ *          Sigma        高斯平滑标准差
+ *          Threshold    振幅阈值
+ *          Transition   0=全部 1=亮->暗 -1=暗->亮
+ *   输出 : Row, Column, Amplitude, Angle（按圆周角递增）
+ *===========================================================================*/
+Herror HCcv_circle_measure_pos(Hproc_handle proc_handle)
+try
+{
+    Hkey   in_obj_key;
+    Himage inimage;
+
+    double centerRow = 0.0, centerColumn = 0.0, radius = 0.0;
+    double angleStart = 0.0, angleExtent = 0.0;
+    double length1 = 0.0, length2 = 0.0, sigma = 0.0, threshold = 0.0;
+    long   numPoints = 0, transition = 0;
+
+    const bool paramsOk =
+        fetch_double(proc_handle, 1, centerRow) &&
+        fetch_double(proc_handle, 2, centerColumn) &&
+        fetch_double(proc_handle, 3, radius) &&
+        fetch_int(proc_handle, 4, numPoints) &&
+        fetch_double(proc_handle, 5, angleStart) &&
+        fetch_double(proc_handle, 6, angleExtent) &&
+        fetch_double(proc_handle, 7, length1) &&
+        fetch_double(proc_handle, 8, length2) &&
+        fetch_double(proc_handle, 9, sigma) &&
+        fetch_double(proc_handle, 10, threshold) &&
+        fetch_int(proc_handle, 11, transition);
+    if (!paramsOk)
+    {
+        HSetErrText(const_cast<char *>(
+            "cv_circle_measure_pos: invalid control parameter type"));
+        return 30001;
+    }
+
+    HGetObj(proc_handle, 1, 1, &in_obj_key);
+    HGetDImage(proc_handle, in_obj_key, 1, &inimage);
+
+    cv::Mat gray;
+    switch (inimage.kind)
+    {
+    case BYTE_IMAGE:
+        gray = cv::Mat(inimage.height, inimage.width, CV_8UC1, inimage.pixel.b);
+        break;
+    case UINT2_IMAGE:
+    {
+        cv::Mat tmp(inimage.height, inimage.width, CV_16UC1, inimage.pixel.u.p);
+        tmp.convertTo(gray, CV_8UC1, 1.0 / 257.0);
+        break;
+    }
+    case FLOAT_IMAGE:
+    {
+        cv::Mat tmp(inimage.height, inimage.width, CV_32FC1, inimage.pixel.f);
+        tmp.convertTo(gray, CV_8UC1);
+        break;
+    }
+    default:
+        return 30001;   // 仅支持 byte / uint2 / real 单通道图像
+    }
+
+    cvflow::CircleMeasureResult cres;
+    if (!cvflow::circle_measure_pos(gray.data, gray.cols, gray.rows,
+                                    centerColumn, centerRow, radius,
+                                    (int)numPoints, angleStart, angleExtent,
+                                    length1, length2, sigma, threshold,
+                                    (int)transition, cres))
+    {
+        HSetErrText(const_cast<char *>(
+            "cv_circle_measure_pos: invalid parameters "
+            "(need Radius>0, NumPoints>0, AngleExtent!=0, Sigma>0, Length1>=1)"));
+        return 30001;
+    }
+
+    const INT4_8 n = (INT4_8)cres.row.size();
+
+    HPutElem(proc_handle, 1, cres.row.data(), n, DOUBLE_PAR);
+    HPutElem(proc_handle, 2, cres.col.data(), n, DOUBLE_PAR);
+    HPutElem(proc_handle, 3, cres.amplitude.data(), n, DOUBLE_PAR);
+    HPutElem(proc_handle, 4, cres.angle.data(), n, DOUBLE_PAR);
+
+    return H_MSG_TRUE;
+}
+catch (HalconCpp::HException &e)
+{
+    const Herror code = e.ErrorCode();
+    if (code != H_MSG_TRUE) return code;
+    const char *msg = e.ErrorMessage();
+    HSetErrText(const_cast<char *>(msg != nullptr && *msg != '\0' ? msg : "HALCON C++ exception"));
+    return 30050;
+}
+catch (const std::exception &e)
+{
+    HSetErrText(const_cast<char *>(e.what()));
+    return 30051;
+}
+catch (...)
+{
+    HSetErrText(const_cast<char *>("HCcv_circle_measure_pos: unknown C++ exception"));
+    return 30052;
+}
+
+/*=============================================================================
+ * cv_plane_fit — 三维平面拟合（RANSAC → 内点最小二乘精拟合）
+ *
+ *   输入 : X, Y, Z                  三维点坐标（等长，至少 3 个）
+ *          DistThresh               内点阈值（与 Z 同单位）
+ *          MaxIters                 RANSAC 最大迭代次数
+ *          Confidence               自适应提前退出置信度，须在 (0,1)
+ *          GeometricDist            0 = 竖直残差，1 = 垂直距离
+ *          RefineRounds             精拟合额外轮数（总次数 = 本值 + 1）
+ *          Seed                     随机种子（固定值可复现）
+ *   输出 : A, B, C                  平面系数 z = a*x + b*y + c
+ *          InlierCount              最终内点数
+ *          Inliers                  最终内点索引（0 基）
+ *===========================================================================*/
+Herror HCcv_plane_fit(Hproc_handle proc_handle)
+try
+{
+    double const *pX = nullptr;
+    double const *pY = nullptr;
+    double const *pZ = nullptr;
+    INT4_8 nX = 0, nY = 0, nZ = 0;
+    HGetPElemD(proc_handle, 1, CONV_CAST, &pX, &nX);
+    HGetPElemD(proc_handle, 2, CONV_CAST, &pY, &nY);
+    HGetPElemD(proc_handle, 3, CONV_CAST, &pZ, &nZ);
+
+    if (nX != nY || nX != nZ)
+    {
+        HSetErrText(const_cast<char *>(
+            "cv_plane_fit: X, Y and Z must have the same number of values"));
+        return 30001;
+    }
+    if (nX < 3)
+    {
+        HSetErrText(const_cast<char *>(
+            "cv_plane_fit: at least 3 points are required"));
+        return 30001;
+    }
+
+    cvflow::PlaneFitParams fp;
+    long maxIters = 0, geometricDist = 0, refineRounds = 0, seed = 0;
+
+    const bool paramsOk =
+        fetch_double(proc_handle, 4, fp.dist_thresh) &&
+        fetch_int(proc_handle, 5, maxIters) &&
+        fetch_double(proc_handle, 6, fp.confidence) &&
+        fetch_int(proc_handle, 7, geometricDist) &&
+        fetch_int(proc_handle, 8, refineRounds) &&
+        fetch_int(proc_handle, 9, seed);
+    if (!paramsOk)
+    {
+        HSetErrText(const_cast<char *>("cv_plane_fit: invalid control parameter type"));
+        return 30001;
+    }
+
+    fp.max_iters      = (int)maxIters;
+    fp.geometric_dist = (geometricDist != 0);
+    fp.refine_rounds  = (int)refineRounds;
+    fp.seed           = (unsigned int)seed;
+
+    const std::vector<double> xs(pX, pX + nX);
+    const std::vector<double> ys(pY, pY + nY);
+    const std::vector<double> zs(pZ, pZ + nZ);
+
+    cvflow::PlaneFitResult fit;
+    const int code = cvflow::plane_fit(xs, ys, zs, fp, fit);
+    if (code != 0 || !fit.success)
+    {
+        HSetErrText(const_cast<char *>(
+            code == 3
+                ? "cv_plane_fit: degenerate data / no valid plane found "
+                  "(check for collinear (x,y) projections or increase DistThresh)"
+                : "cv_plane_fit: invalid parameters "
+                  "(need DistThresh>0, MaxIters>=1, 0<Confidence<1, RefineRounds>=0, "
+                  "and at least 3 points)"));
+        return 30002;
+    }
+
+    double outA = fit.a;
+    double outB = fit.b;
+    double outC = fit.c;
+    INT4_8 outInlierCount = (INT4_8)fit.inlier_count;
+
+    HPutElem(proc_handle, 1, &outA, 1, DOUBLE_PAR);
+    HPutElem(proc_handle, 2, &outB, 1, DOUBLE_PAR);
+    HPutElem(proc_handle, 3, &outC, 1, DOUBLE_PAR);
+    HPutElem(proc_handle, 4, &outInlierCount, 1, LONG_PAR);
+
+    std::vector<INT4_8> inliers;
+    inliers.reserve(fit.inlier_mask.size());
+    for (size_t i = 0; i < fit.inlier_mask.size(); ++i)
+        if (fit.inlier_mask[i])
+            inliers.push_back((INT4_8)i);
+    if (!inliers.empty())
+        HPutElem(proc_handle, 5, inliers.data(), (INT4_8)inliers.size(), LONG_PAR);
+
+    return H_MSG_TRUE;
+}
+catch (HalconCpp::HException &e)
+{
+    const Herror code = e.ErrorCode();
+    if (code != H_MSG_TRUE) return code;
+    const char *msg = e.ErrorMessage();
+    HSetErrText(const_cast<char *>(msg != nullptr && *msg != '\0' ? msg : "HALCON C++ exception"));
+    return 30050;
+}
+catch (const std::exception &e)
+{
+    HSetErrText(const_cast<char *>(e.what()));
+    return 30051;
+}
+catch (...)
+{
+    HSetErrText(const_cast<char *>("HCcv_plane_fit: unknown C++ exception"));
+    return 30052;
+}
+
+/*=============================================================================
+ * cv_plane_fit_multi — 顺序多平面提取（sequential RANSAC）
+ *
+ *   输入 : X, Y, Z                  三维点坐标（等长，至少 3 个）
+ *          DistThresh ~ Seed        同 cv_plane_fit
+ *          MaxPlanes                最多提取平面数
+ *          MinInlierFrac            内点占比下限（占原始总点数）
+ *   输出 : A, B, C                  各平面系数（第 i 个平面为 A[i]/B[i]/C[i]）
+ *          InlierCount              各平面内点数
+ *          NumPlanes                实际提取的平面数
+ *===========================================================================*/
+Herror HCcv_plane_fit_multi(Hproc_handle proc_handle)
+try
+{
+    double const *pX = nullptr;
+    double const *pY = nullptr;
+    double const *pZ = nullptr;
+    INT4_8 nX = 0, nY = 0, nZ = 0;
+    HGetPElemD(proc_handle, 1, CONV_CAST, &pX, &nX);
+    HGetPElemD(proc_handle, 2, CONV_CAST, &pY, &nY);
+    HGetPElemD(proc_handle, 3, CONV_CAST, &pZ, &nZ);
+
+    if (nX != nY || nX != nZ)
+    {
+        HSetErrText(const_cast<char *>(
+            "cv_plane_fit_multi: X, Y and Z must have the same number of values"));
+        return 30001;
+    }
+    if (nX < 3)
+    {
+        HSetErrText(const_cast<char *>(
+            "cv_plane_fit_multi: at least 3 points are required"));
+        return 30001;
+    }
+
+    cvflow::PlaneFitMultiParams mp;
+    long maxIters = 0, geometricDist = 0, refineRounds = 0, seed = 0, maxPlanes = 0;
+
+    const bool paramsOk =
+        fetch_double(proc_handle, 4, mp.fit.dist_thresh) &&
+        fetch_int(proc_handle, 5, maxIters) &&
+        fetch_double(proc_handle, 6, mp.fit.confidence) &&
+        fetch_int(proc_handle, 7, geometricDist) &&
+        fetch_int(proc_handle, 8, refineRounds) &&
+        fetch_int(proc_handle, 9, seed) &&
+        fetch_int(proc_handle, 10, maxPlanes) &&
+        fetch_double(proc_handle, 11, mp.min_inlier_frac);
+    if (!paramsOk)
+    {
+        HSetErrText(const_cast<char *>("cv_plane_fit_multi: invalid control parameter type"));
+        return 30001;
+    }
+
+    mp.fit.max_iters      = (int)maxIters;
+    mp.fit.geometric_dist = (geometricDist != 0);
+    mp.fit.refine_rounds  = (int)refineRounds;
+    mp.fit.seed           = (unsigned int)seed;
+    mp.max_planes         = (int)maxPlanes;
+
+    const std::vector<double> xs(pX, pX + nX);
+    const std::vector<double> ys(pY, pY + nY);
+    const std::vector<double> zs(pZ, pZ + nZ);
+
+    cvflow::PlaneFitMultiResult multi;
+    const int code = cvflow::plane_fit_multi(xs, ys, zs, mp, multi);
+    if (code != 0 || multi.planes.empty())
+    {
+        HSetErrText(const_cast<char *>(
+            code == 3
+                ? "cv_plane_fit_multi: degenerate data / no valid plane found "
+                  "(check for collinear (x,y) projections or increase DistThresh)"
+                : "cv_plane_fit_multi: invalid parameters "
+                  "(need DistThresh>0, MaxIters>=1, 0<Confidence<1, RefineRounds>=0, "
+                  "MaxPlanes>=1, 0<MinInlierFrac<=1, and at least 3 points)"));
+        return 30002;
+    }
+
+    const size_t np = multi.planes.size();
+    std::vector<double> va, vb, vc;
+    std::vector<INT4_8> vCount;
+    va.reserve(np); vb.reserve(np); vc.reserve(np); vCount.reserve(np);
+    for (size_t k = 0; k < np; ++k)
+    {
+        va.push_back(multi.planes[k].a);
+        vb.push_back(multi.planes[k].b);
+        vc.push_back(multi.planes[k].c);
+        vCount.push_back((INT4_8)multi.planes[k].inlier_count);
+    }
+    INT4_8 outNumPlanes = (INT4_8)np;
+
+    HPutElem(proc_handle, 1, va.data(), (INT4_8)np, DOUBLE_PAR);
+    HPutElem(proc_handle, 2, vb.data(), (INT4_8)np, DOUBLE_PAR);
+    HPutElem(proc_handle, 3, vc.data(), (INT4_8)np, DOUBLE_PAR);
+    HPutElem(proc_handle, 4, vCount.data(), (INT4_8)np, LONG_PAR);
+    HPutElem(proc_handle, 5, &outNumPlanes, 1, LONG_PAR);
+
+    return H_MSG_TRUE;
+}
+catch (HalconCpp::HException &e)
+{
+    const Herror code = e.ErrorCode();
+    if (code != H_MSG_TRUE) return code;
+    const char *msg = e.ErrorMessage();
+    HSetErrText(const_cast<char *>(msg != nullptr && *msg != '\0' ? msg : "HALCON C++ exception"));
+    return 30050;
+}
+catch (const std::exception &e)
+{
+    HSetErrText(const_cast<char *>(e.what()));
+    return 30051;
+}
+catch (...)
+{
+    HSetErrText(const_cast<char *>("HCcv_plane_fit_multi: unknown C++ exception"));
+    return 30052;
+}
+
+/*=============================================================================
+ * cv_circle_fit — 圆拟合（RANSAC → 3 sigma → 几何最小二乘）
+ *
+ *   输入 : Row, Column                采样点坐标（等长，至少 3 个）
+ *          RansacThresh               内点阈值（径向距离，像素）
+ *          MaxIters                   RANSAC 最大迭代次数
+ *          Confidence                 自适应提前退出置信度，须在 (0,1)
+ *          MinInliers                 成功所需内点数下限
+ *          SigmaMult                  3 sigma 剔除倍数，<=0 关闭
+ *          MaxSigmaIters              3 sigma 迭代轮数上限
+ *          RefineLS                   1 = 做最终几何最小二乘
+ *          MaxLSIters                 最小二乘迭代上限
+ *          LSTol                      参数增量收敛阈值
+ *          Seed                       随机种子，0 = 按时间取
+ *   输出 : CenterRow, CenterColumn, Radius, InlierCount, Rms
+ *===========================================================================*/
+Herror HCcv_circle_fit(Hproc_handle proc_handle)
+try
+{
+    double const *pRow = nullptr;
+    double const *pCol = nullptr;
+    INT4_8 nRow = 0, nCol = 0;
+    HGetPElemD(proc_handle, 1, CONV_CAST, &pRow, &nRow);
+    HGetPElemD(proc_handle, 2, CONV_CAST, &pCol, &nCol);
+
+    if (nRow != nCol)
+    {
+        HSetErrText(const_cast<char *>(
+            "cv_circle_fit: Row and Column must have the same number of values"));
+        return 30001;
+    }
+    if (nRow < 3)
+    {
+        HSetErrText(const_cast<char *>(
+            "cv_circle_fit: at least 3 points are required"));
+        return 30001;
+    }
+
+    cvflow::CircleFitParams fp;
+    long maxIters = 0, minInliers = 0, maxSigmaIters = 0;
+    long refineLs = 0, maxLsIters = 0, seed = 0;
+
+    const bool paramsOk =
+        fetch_double(proc_handle, 3, fp.ransac_thresh) &&
+        fetch_int(proc_handle, 4, maxIters) &&
+        fetch_double(proc_handle, 5, fp.confidence) &&
+        fetch_int(proc_handle, 6, minInliers) &&
+        fetch_double(proc_handle, 7, fp.sigma_mult) &&
+        fetch_int(proc_handle, 8, maxSigmaIters) &&
+        fetch_int(proc_handle, 9, refineLs) &&
+        fetch_int(proc_handle, 10, maxLsIters) &&
+        fetch_double(proc_handle, 11, fp.ls_tol) &&
+        fetch_int(proc_handle, 12, seed);
+    if (!paramsOk)
+    {
+        HSetErrText(const_cast<char *>("cv_circle_fit: invalid control parameter type"));
+        return 30001;
+    }
+
+    fp.max_iters       = (int)maxIters;
+    fp.min_inliers     = (int)minInliers;
+    fp.max_sigma_iters = (int)maxSigmaIters;
+    fp.refine_ls       = (refineLs != 0);
+    fp.max_ls_iters    = (int)maxLsIters;
+    fp.seed            = (unsigned int)seed;
+
+    const std::vector<double> row(pRow, pRow + nRow);
+    const std::vector<double> col(pCol, pCol + nCol);
+
+    cvflow::CircleFitResult fit;
+    const int code = cvflow::circle_fit(row, col, fp, fit);
+    if (code != 0 || !fit.success)
+    {
+        HSetErrText(const_cast<char *>(
+            code == 3
+                ? "cv_circle_fit: RANSAC found no consensus "
+                  "(increase RansacThresh or lower MinInliers)"
+                : "cv_circle_fit: invalid parameters "
+                  "(need RansacThresh>0, MaxIters>=1, 0<Confidence<1, MinInliers>=3)"));
+        return 30002;
+    }
+
+    double outCenterRow = fit.center_row;
+    double outCenterCol = fit.center_col;
+    double outRadius    = fit.radius;
+    double outRms       = fit.rms;
+    INT4_8 outInliers   = (INT4_8)fit.inlier_count;
+
+    HPutElem(proc_handle, 1, &outCenterRow, 1, DOUBLE_PAR);
+    HPutElem(proc_handle, 2, &outCenterCol, 1, DOUBLE_PAR);
+    HPutElem(proc_handle, 3, &outRadius, 1, DOUBLE_PAR);
+    HPutElem(proc_handle, 4, &outInliers, 1, LONG_PAR);
+    HPutElem(proc_handle, 5, &outRms, 1, DOUBLE_PAR);
+
+    return H_MSG_TRUE;
+}
+catch (HalconCpp::HException &e)
+{
+    const Herror code = e.ErrorCode();
+    if (code != H_MSG_TRUE) return code;
+    const char *msg = e.ErrorMessage();
+    HSetErrText(const_cast<char *>(msg != nullptr && *msg != '\0' ? msg : "HALCON C++ exception"));
+    return 30050;
+}
+catch (const std::exception &e)
+{
+    HSetErrText(const_cast<char *>(e.what()));
+    return 30051;
+}
+catch (...)
+{
+    HSetErrText(const_cast<char *>("HCcv_circle_fit: unknown C++ exception"));
     return 30052;
 }
 

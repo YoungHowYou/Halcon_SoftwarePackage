@@ -1133,7 +1133,7 @@ toggleLanguage(new_lang,1);return;}
 </dl>
 <dl>
 <dt><a href="cv_akaze_detect.html"><code><span data-if="hdevelop" style="display:inline;">cv_akaze_detect</span><span data-if="dotnet" style="display:none;">CvAkazeDetect</span><span data-if="python" style="display:none;">cv_akaze_detect</span><span data-if="cpp" style="display:none;">CvAkazeDetect</span><span data-if="c" style="display:none;">cv_akaze_detect</span></code></a></dt>
-<dd>AKAZE 特征检测与描述子计算，对应 cv::AKAZE。输入 8 位单通道图像，输出关键点与描述子写回 HDict。参数经 HDict 键全开放（DescriptorType/Threshold/NOctaves/NOctaveLayers/Diffusivity 等），未设取默认。</dd>
+<dd>AKAZE 特征检测与描述子计算，对应 cv::AKAZE。输入 8 位单通道图像，输出关键点与描述子写回 dict。参数经 dict 键全开放（DescriptorType/Threshold/NOctaves/NOctaveLayers/Diffusivity 等），未设取默认。</dd>
 </dl>
 <dl>
 <dt><a href="cv_anisometry.html"><code><span data-if="hdevelop" style="display:inline;">cv_anisometry</span><span data-if="dotnet" style="display:none;">CvAnisometry</span><span data-if="python" style="display:none;">cv_anisometry</span><span data-if="cpp" style="display:none;">CvAnisometry</span><span data-if="c" style="display:none;">cv_anisometry</span></code></a></dt>
@@ -1145,7 +1145,7 @@ toggleLanguage(new_lang,1);return;}
 </dl>
 <dl>
 <dt><a href="cv_bf_knn_match.html"><code><span data-if="hdevelop" style="display:inline;">cv_bf_knn_match</span><span data-if="dotnet" style="display:none;">CvBfKnnMatch</span><span data-if="python" style="display:none;">cv_bf_knn_match</span><span data-if="cpp" style="display:none;">CvBfKnnMatch</span><span data-if="c" style="display:none;">cv_bf_knn_match</span></code></a></dt>
-<dd>BF 暴力匹配，对应 cv::BFMatcher。参考/目标描述子以 HDict 图像传入，输出匹配索引与良好匹配数写回 HDict。CrossCheck=1 时走 bf.match()（互为最佳匹配），=0 时走 knnMatch+Lowe ratio test（K≥2）。NormType 默认 NORM_HAMMING，适配 ORB/AKAZE 二进制描述子。</dd>
+<dd>BF 暴力匹配，对应 cv::BFMatcher。参考/目标描述子以 dict 图像传入，输出匹配索引与良好匹配数写回 dict。CrossCheck=1 时走 bf.match()（互为最佳匹配），=0 时走 knnMatch+Lowe ratio test（K≥2）。NormType 默认 NORM_HAMMING，适配 ORB/AKAZE 二进制描述子。</dd>
 </dl>
 <dl>
 <dt><a href="cv_bin_to_region.html"><code><span data-if="hdevelop" style="display:inline;">cv_bin_to_region</span><span data-if="dotnet" style="display:none;">CvBinToRegion</span><span data-if="python" style="display:none;">cv_bin_to_region</span><span data-if="cpp" style="display:none;">CvBinToRegion</span><span data-if="c" style="display:none;">cv_bin_to_region</span></code></a></dt>
@@ -1162,6 +1162,14 @@ toggleLanguage(new_lang,1);return;}
 <dl>
 <dt><a href="cv_calc_hist.html"><code><span data-if="hdevelop" style="display:inline;">cv_calc_hist</span><span data-if="dotnet" style="display:none;">CvCalcHist</span><span data-if="python" style="display:none;">cv_calc_hist</span><span data-if="cpp" style="display:none;">CvCalcHist</span><span data-if="c" style="display:none;">cv_calc_hist</span></code></a></dt>
 <dd>灰度直方图，对应 cv::calcHist。支持 byte/uint2/real 单通道；输出 1×HistSize 的 real 直方图，范围 [RangeMin, RangeMax)。</dd>
+</dl>
+<dl>
+<dt><a href="cv_circle_fit.html"><code><span data-if="hdevelop" style="display:inline;">cv_circle_fit</span><span data-if="dotnet" style="display:none;">CvCircleFit</span><span data-if="python" style="display:none;">cv_circle_fit</span><span data-if="cpp" style="display:none;">CvCircleFit</span><span data-if="c" style="display:none;">cv_circle_fit</span></code></a></dt>
+<dd>圆周拟合（算法本体在 cv_flow 库 cvflow::circle_fit），流程为 RANSAC 去噪、3 sigma 准则精化、几何最小二乘最终精化，残差统一用真实径向距离 |norm(p-c)-r| 而非代数距离。典型用法是把 cv_circle_measure_pos 得到的 Row/Column 直接喂进来求圆心与半径。RansacThresh 为内点阈值（像素），MaxIters/Confidence 控制 RANSAC 迭代，MinInliers 是成功所需的内部点数下限，SigmaMult 小于等于 0 表示关闭 3 sigma 步，RefineLS 控制是否做最终几何最小二乘，Seed 传 0 表示按时间取随机种子（不可复现）。InlierCount/Rms 可用于判断结果可信度。</dd>
+</dl>
+<dl>
+<dt><a href="cv_circle_measure_pos.html"><code><span data-if="hdevelop" style="display:inline;">cv_circle_measure_pos</span><span data-if="dotnet" style="display:none;">CvCircleMeasurePos</span><span data-if="python" style="display:none;">cv_circle_measure_pos</span><span data-if="cpp" style="display:none;">CvCircleMeasurePos</span><span data-if="c" style="display:none;">cv_circle_measure_pos</span></code></a></dt>
+<dd>圆周边缘测量（算法本体在 cv_flow 库 cvflow::circle_measure_pos）。把整圆或一段圆弧均分为 NumPoints 个采样点（theta_i = AngleStart + i*AngleExtent/NumPoints），以每个采样点为测量矩形中心、theta_i 为主轴方向（径向朝外）调用一维边缘测量；某个采样点命中多条边缘时只保留离圆心最远的那条。输出按圆周角递增排列的边缘行/列坐标、振幅与该点的圆周角。Length1 是径向半长，Length2 是切向半宽；Length1 若大于等于 Radius，测量矩形会越过圆心、可能把对侧边缘当成"最远"结果。未见边缘的采样点直接跳过，故输出长度可能小于 NumPoints。</dd>
 </dl>
 <dl>
 <dt><a href="cv_circularity.html"><code><span data-if="hdevelop" style="display:inline;">cv_circularity</span><span data-if="dotnet" style="display:none;">CvCircularity</span><span data-if="python" style="display:none;">cv_circularity</span><span data-if="cpp" style="display:none;">CvCircularity</span><span data-if="c" style="display:none;">cv_circularity</span></code></a></dt>
@@ -1237,11 +1245,11 @@ toggleLanguage(new_lang,1);return;}
 </dl>
 <dl>
 <dt><a href="cv_estimate_affine_partial2d.html"><code><span data-if="hdevelop" style="display:inline;">cv_estimate_affine_partial2d</span><span data-if="dotnet" style="display:none;">CvEstimateAffinePartial2d</span><span data-if="python" style="display:none;">cv_estimate_affine_partial2d</span><span data-if="cpp" style="display:none;">CvEstimateAffinePartial2d</span><span data-if="c" style="display:none;">cv_estimate_affine_partial2d</span></code></a></dt>
-<dd>部分仿射变换估计（4 自由度：平移+旋转+各向同性缩放），对应 cv::estimateAffinePartial2D。源/目标点集经 HDict 元组传入（各 ≥3 点），结果 HomMat2D（2×3 展开）/Success/InlierCount 及平移/角度/缩放写回 HDict；Method/MaxIters/Confidence/RefineIters 经 HDict 键可调。</dd>
+<dd>部分仿射变换估计（4 自由度：平移+旋转+各向同性缩放），对应 cv::estimateAffinePartial2D。源/目标点集经 dict 元组传入（各 ≥3 点），结果 HomMat2D（2×3 展开）/Success/InlierCount 及平移/角度/缩放写回 dict；Method/MaxIters/Confidence/RefineIters 经 dict 键可调。</dd>
 </dl>
 <dl>
 <dt><a href="cv_estimate_rigid_2d.html"><code><span data-if="hdevelop" style="display:inline;">cv_estimate_rigid_2d</span><span data-if="dotnet" style="display:none;">CvEstimateRigid2d</span><span data-if="python" style="display:none;">cv_estimate_rigid_2d</span><span data-if="cpp" style="display:none;">CvEstimateRigid2d</span><span data-if="c" style="display:none;">cv_estimate_rigid_2d</span></code></a></dt>
-<dd>刚体变换估计（平移+旋转，无缩放），自实现 RANSAC：每轮采样 2 点对闭式解 cos/sin+平移，统计内点取最优。点集经 HDict 传入，MaxIter/Seed 可调；结果 HomMat2D/角度/平移写回 HDict，Scale 恒为 1.0。</dd>
+<dd>刚体变换估计（平移+旋转，无缩放），自实现 RANSAC：每轮采样 2 点对闭式解 cos/sin+平移，统计内点取最优。点集经 dict 传入，MaxIter/Seed 可调；结果 HomMat2D/角度/平移写回 dict，Scale 恒为 1.0。</dd>
 </dl>
 <dl>
 <dt><a href="cv_fill_up.html"><code><span data-if="hdevelop" style="display:inline;">cv_fill_up</span><span data-if="dotnet" style="display:none;">CvFillUp</span><span data-if="python" style="display:none;">cv_fill_up</span><span data-if="cpp" style="display:none;">CvFillUp</span><span data-if="c" style="display:none;">cv_fill_up</span></code></a></dt>
@@ -1389,7 +1397,15 @@ toggleLanguage(new_lang,1);return;}
 </dl>
 <dl>
 <dt><a href="cv_orb_detect.html"><code><span data-if="hdevelop" style="display:inline;">cv_orb_detect</span><span data-if="dotnet" style="display:none;">CvOrbDetect</span><span data-if="python" style="display:none;">cv_orb_detect</span><span data-if="cpp" style="display:none;">CvOrbDetect</span><span data-if="c" style="display:none;">cv_orb_detect</span></code></a></dt>
-<dd>ORB 特征检测与描述子计算，对应 cv::ORB。输入为 8 位单通道图像（以 HDict 对象 InputImage 传入）；输出关键点坐标/数量与描述子（byte，32×N）写回同一 HDict。检测参数经 HDict 键全开放（NFeatures/ScaleFactor/NLevels/EdgeThreshold/FirstLevel/WTA_K/ScoreType/PatchSize/FastThreshold），未设键取 OpenCV 默认。</dd>
+<dd>ORB 特征检测与描述子计算，对应 cv::ORB。输入为 8 位单通道图像（以 dict 对象 InputImage 传入）；输出关键点坐标/数量与描述子（byte，32×N）写回同一 dict。检测参数经 dict 键全开放（NFeatures/ScaleFactor/NLevels/EdgeThreshold/FirstLevel/WTA_K/ScoreType/PatchSize/FastThreshold），未设键取 OpenCV 默认。</dd>
+</dl>
+<dl>
+<dt><a href="cv_plane_fit.html"><code><span data-if="hdevelop" style="display:inline;">cv_plane_fit</span><span data-if="dotnet" style="display:none;">CvPlaneFit</span><span data-if="python" style="display:none;">cv_plane_fit</span><span data-if="cpp" style="display:none;">CvPlaneFit</span><span data-if="c" style="display:none;">cv_plane_fit</span></code></a></dt>
+<dd>三维平面鲁棒拟合（算法本体在 cv_flow 库 cvflow::plane_fit），流程为 (x,y) 中心化 → RANSAC 粗筛 → 内点竖直残差最小二乘精拟合（RefineRounds+1 轮重收集）。拟合显式高度场平面 z = a*x + b*y + c，对少量离群点鲁棒；X/Y/Z 为等长三维点坐标元组（至少 3 个点）。DistThresh 为内点阈值（与 Z 同单位，竖直残差或垂直距离由 GeometricDist 决定：0=竖直残差（默认，推荐高度场），1=垂直距离 d=|r|/sqrt(1+a^2+b^2)）；MaxIters/Confidence 控制 RANSAC 自适应迭代；Seed 固定随机种子保证可复现。注意：无法表示竖直平面，数据若实为竖直平面会返回病态解（|a|、|b| 极大），调用方应校验 a*a+b*b 足够小且内点过半；InlierCount/Inliers/Rms 可用于判断结果可信度（Rms 为内点竖直残差均方根）。</dd>
+</dl>
+<dl>
+<dt><a href="cv_plane_fit_multi.html"><code><span data-if="hdevelop" style="display:inline;">cv_plane_fit_multi</span><span data-if="dotnet" style="display:none;">CvPlaneFitMulti</span><span data-if="python" style="display:none;">cv_plane_fit_multi</span><span data-if="cpp" style="display:none;">CvPlaneFitMulti</span><span data-if="c" style="display:none;">cv_plane_fit_multi</span></code></a></dt>
+<dd>顺序多平面提取（算法本体在 cv_flow 库 cvflow::plane_fit_multi）：反复执行 plane_fit → 剔除其内点 → 在剩余点上再拟合，直到内点占比低于 MinInlierFrac 或达到 MaxPlanes。数据含多个平面结构（台阶/多表面）时，避免次结构被当成离群点丢弃——每个结构各自得到一个平面，A/B/C/InlierCount 按平面逐个输出（第 i 个平面的系数为 A[i]/B[i]/C[i]），NumPlanes 为实际提取的平面数。局限：若一个平面能"穿过"多个密集小簇（簇尺寸 × 台阶高/簇间距 &lt; DistThresh），单次拟合会把多簇吞成一个假象平面，本算子无法区分——此时应按 XY 位置先分簇再分别调用 cv_plane_fit。</dd>
 </dl>
 <dl>
 <dt><a href="cv_rectangularity.html"><code><span data-if="hdevelop" style="display:inline;">cv_rectangularity</span><span data-if="dotnet" style="display:none;">CvRectangularity</span><span data-if="python" style="display:none;">cv_rectangularity</span><span data-if="cpp" style="display:none;">CvRectangularity</span><span data-if="c" style="display:none;">cv_rectangularity</span></code></a></dt>
@@ -1406,6 +1422,10 @@ toggleLanguage(new_lang,1);return;}
 <dl>
 <dt><a href="cv_reshape.html"><code><span data-if="hdevelop" style="display:inline;">cv_reshape</span><span data-if="dotnet" style="display:none;">CvReshape</span><span data-if="python" style="display:none;">cv_reshape</span><span data-if="cpp" style="display:none;">CvReshape</span><span data-if="c" style="display:none;">cv_reshape</span></code></a></dt>
 <dd>改变图像尺寸（最近邻重采样），对应 cv::resize。输出宽为 Rows 参数（历史命名），高度按比例缩放。</dd>
+</dl>
+<dl>
+<dt><a href="cv_resize.html"><code><span data-if="hdevelop" style="display:inline;">cv_resize</span><span data-if="dotnet" style="display:none;">CvResize</span><span data-if="python" style="display:none;">cv_resize</span><span data-if="cpp" style="display:none;">CvResize</span><span data-if="c" style="display:none;">cv_resize</span></code></a></dt>
+<dd>缩放图像，1:1 对应 cv::resize(src, dst, dsize, fx, fy, interpolation)。Width/Height 同时大于 0 时作为输出尺寸 dsize；否则按 Fx/Fy 比例缩放（OpenCV 语义：dsize 为空才用 fx/fy；两者都为 0 时报错）。Interpolation 可传枚举字符串 nearest(0)/linear(1)/area(2)/cubic(3)/lanczos4(4)（大小写不敏感）或 OpenCV 整数常量，默认 1=INTER_LINEAR。支持 byte/uint2/real 单通道，输出与输入同类型。</dd>
 </dl>
 <dl>
 <dt><a href="cv_select_shape.html"><code><span data-if="hdevelop" style="display:inline;">cv_select_shape</span><span data-if="dotnet" style="display:none;">CvSelectShape</span><span data-if="python" style="display:none;">cv_select_shape</span><span data-if="cpp" style="display:none;">CvSelectShape</span><span data-if="c" style="display:none;">cv_select_shape</span></code></a></dt>
@@ -1425,7 +1445,7 @@ toggleLanguage(new_lang,1);return;}
 </dl>
 <dl>
 <dt><a href="cv_sift_detect.html"><code><span data-if="hdevelop" style="display:inline;">cv_sift_detect</span><span data-if="dotnet" style="display:none;">CvSiftDetect</span><span data-if="python" style="display:none;">cv_sift_detect</span><span data-if="cpp" style="display:none;">CvSiftDetect</span><span data-if="c" style="display:none;">cv_sift_detect</span></code></a></dt>
-<dd>SIFT 特征检测与描述子计算，对应 cv::SIFT。输入 8 位单通道图像，输出 128 维浮点描述子。参数经 HDict 键全开放（NFeatures/NOctaveLayers/ContrastThreshold/EdgeThreshold/Sigma）。</dd>
+<dd>SIFT 特征检测与描述子计算，对应 cv::SIFT。输入 8 位单通道图像，输出 128 维浮点描述子。参数经 dict 键全开放（NFeatures/NOctaveLayers/ContrastThreshold/EdgeThreshold/Sigma）。</dd>
 </dl>
 <dl>
 <dt><a href="cv_smallest_circle.html"><code><span data-if="hdevelop" style="display:inline;">cv_smallest_circle</span><span data-if="dotnet" style="display:none;">CvSmallestCircle</span><span data-if="python" style="display:none;">cv_smallest_circle</span><span data-if="cpp" style="display:none;">CvSmallestCircle</span><span data-if="c" style="display:none;">cv_smallest_circle</span></code></a></dt>
@@ -1521,7 +1541,7 @@ toggleLanguage(new_lang,1);return;}
 </dl>
 <dl>
 <dt><a href="hdict_get_tuple.html"><code><span data-if="hdevelop" style="display:inline;">hdict_get_tuple</span><span data-if="dotnet" style="display:none;">HdictGetTuple</span><span data-if="python" style="display:none;">hdict_get_tuple</span><span data-if="cpp" style="display:none;">HdictGetTuple</span><span data-if="c" style="display:none;">hdict_get_tuple</span></code></a></dt>
-<dd>读出元组值（hdict_core 的 get_dict_tuple）。键不存在、或该键存的不是元组（是子字典）时抛错。</dd>
+<dd>读出元组值（hdict_core 的 get_dict_tuple）。键不存在、或该键存的不是元组（是子字典）时抛错。值只会是数值/字符串——hdict_set_tuple 不接受句柄，对象请用 hdict_set_object / hdict_get_object。</dd>
 </dl>
 <dl>
 <dt><a href="hdict_key_exists.html"><code><span data-if="hdevelop" style="display:inline;">hdict_key_exists</span><span data-if="dotnet" style="display:none;">HdictKeyExists</span><span data-if="python" style="display:none;">hdict_key_exists</span><span data-if="cpp" style="display:none;">HdictKeyExists</span><span data-if="c" style="display:none;">hdict_key_exists</span></code></a></dt>
@@ -1545,7 +1565,7 @@ toggleLanguage(new_lang,1);return;}
 </dl>
 <dl>
 <dt><a href="hdict_set_tuple.html"><code><span data-if="hdevelop" style="display:inline;">hdict_set_tuple</span><span data-if="dotnet" style="display:none;">HdictSetTuple</span><span data-if="python" style="display:none;">hdict_set_tuple</span><span data-if="cpp" style="display:none;">HdictSetTuple</span><span data-if="c" style="display:none;">hdict_set_tuple</span></code></a></dt>
-<dd>写入元组值（hdict_core 的 set_dict_tuple）。键不存在则新建，已存在则覆盖旧值。数值与字符串都接受，多元素按数组整体存入。</dd>
+<dd>写入元组值（hdict_core 的 set_dict_tuple）。键不存在则新建，已存在则覆盖旧值。数值、字符串接受，多元素按数组整体存入。不支持句柄：HALCON 扩展包的 C 接口没有「把已有句柄作为输出参数传出」的通道（HPutPPar 只保证数值/字符串），传句柄会一致返回错误码 30060；需要在 HDevelop 里跨过程携带句柄时，请用 HALCON 原生 create_dict / set_dict_tuple，或直接走过程参数。</dd>
 </dl>
 <dl>
 <dt><a href="json_to_param.html"><code><span data-if="hdevelop" style="display:inline;">json_to_param</span><span data-if="dotnet" style="display:none;">JsonToParam</span><span data-if="python" style="display:none;">json_to_param</span><span data-if="cpp" style="display:none;">JsonToParam</span><span data-if="c" style="display:none;">json_to_param</span></code></a></dt>
@@ -1649,7 +1669,23 @@ toggleLanguage(new_lang,1);return;}
 </dl>
 <dl>
 <dt><a href="remap.html"><code><span data-if="hdevelop" style="display:inline;">remap</span><span data-if="dotnet" style="display:none;">Remap</span><span data-if="python" style="display:none;">remap</span><span data-if="cpp" style="display:none;">Remap</span><span data-if="c" style="display:none;">remap</span></code></a></dt>
-<dd>几何变换重映射，对应 cv::remap。InputImage/OutputImage/MapX/MapY 以 HDict 对象传入（uint2 输入，real 映射图）；每个像素按映射表取源坐标，支持桶形/枕形畸变校正等。</dd>
+<dd>几何变换重映射，对应 cv::remap。InputImage/OutputImage/MapX/MapY 以 dict 对象传入（uint2 输入，real 映射图）；每个像素按映射表取源坐标，支持桶形/枕形畸变校正等。</dd>
+</dl>
+<dl>
+<dt><a href="semseg_load_model.html"><code><span data-if="hdevelop" style="display:inline;">semseg_load_model</span><span data-if="dotnet" style="display:none;">SemsegLoadModel</span><span data-if="python" style="display:none;">semseg_load_model</span><span data-if="cpp" style="display:none;">SemsegLoadModel</span><span data-if="c" style="display:none;">semseg_load_model</span></code></a></dt>
+<dd>加载 ResUNet34 语义分割模型（.xml/.bin，SoftMax 已烘焙进图的多类分割 IR）。字典键 '工程路径'（模型 .xml 路径）与 '使用设备'（'CPU'/'GPU'/'NPU'）必填；'Halo'（窗口边缘不可信区宽度，默认 64）、'Stride'（滑窗步长，默认 = 模型输入宽）、'阈值'（选填，默认 0.6，单个数值广播给所有类）选填。加载成功后写回同一字典：'宽'/'高'（模型输入尺寸）、'类别数'、'类别名'（tuple）、'类号'（tuple，label 图里的像素值 1..N）、'阈值'（展开成逐类 tuple，与 '类别名' 按下标一一对应）。Halo/Stride/默认阈值加载后固化进句柄，推理期不可改；类别名优先读模型同目录 metadata.yaml 的 class_names，缺失退化为 "1".."N"。</dd>
+</dl>
+<dl>
+<dt><a href="semseg_predict.html"><code><span data-if="hdevelop" style="display:inline;">semseg_predict</span><span data-if="dotnet" style="display:none;">SemsegPredict</span><span data-if="python" style="display:none;">semseg_predict</span><span data-if="cpp" style="display:none;">SemsegPredict</span><span data-if="c" style="display:none;">semseg_predict</span></code></a></dt>
+<dd>ResUNet34 语义分割推理。读字典里的 'InputImage'（byte 灰度或 3 通道图，收到什么顺序就按什么处理，通道语义由调用方保证）与选填 '阈值'（单个数值广播 / tuple 逐类，覆盖 semseg_load_model 时固化的默认值，未覆盖到的类沿用加载值），写回 'LabelImage'（uint2 标签图，与原图同尺寸，0=背景，像素值=类号，与 '类号' 键一一对应）。图像两边都小于等于模型输入尺寸时不启用滑窗：等于直接送，小于四周补黑（原始域 0）后输出裁回原尺寸；大图按固化步长滑窗，每窗只取中心去掉一圈 Halo 的有效区，重叠处概率累加平均后 argmax，赢家是前景类且其平均概率达到该类阈值才保留，否则归背景。单线程。</dd>
+</dl>
+<dl>
+<dt><a href="semseg_trt_load_model.html"><code><span data-if="hdevelop" style="display:inline;">semseg_trt_load_model</span><span data-if="dotnet" style="display:none;">SemsegTrtLoadModel</span><span data-if="python" style="display:none;">semseg_trt_load_model</span><span data-if="cpp" style="display:none;">SemsegTrtLoadModel</span><span data-if="c" style="display:none;">semseg_trt_load_model</span></code></a></dt>
+<dd>加载 ResUNet34 语义分割模型（ONNX），自动编译并缓存 TensorRT engine。字典键 '工程路径'（模型 .onnx 路径）与 '使用设备'（'GPU' / 'GPU:0'，TensorRT 不支持 CPU/NPU）必填；'Halo'（窗口边缘不可信区宽度，默认 64）、'Stride'（滑窗步长，默认 = 模型输入宽）、'阈值'（选填，默认 0.6，单个数值广播给所有类）、'精度'（FP32 默认 / FP16 / INT8，INT8 需 ONNX 内已含 Q/DQ）、'引擎路径'（显式指定 engine 文件）、'重建'（1 = 忽略已有 engine 重新编译）、'工作空间'（builder workspace MB，默认 1024）、'宽' / '高'（动态尺寸的 ONNX 必填，同时作为编译优化尺寸）选填。ONNX 首次加载会编译 engine（几秒到几十秒），成功后保存在 ONNX 同目录，文件名含模型内容指纹、显卡计算能力、精度与 TensorRT 版本；下次加载命中就直接反序列化，换显卡 / 换 TensorRT 版本 / 换精度 / 换模型都不会误用旧 engine（反序列化失败会自动重编）。加载成功后写回同一字典：'宽' / '高'（模型输入尺寸）、'类别数'、'类别名'（tuple）、'类号'（tuple，label 图里的像素值 1..N）、'阈值'（展开成逐类 tuple）、'引擎文件'（实际使用的 engine 路径）、'引擎新建'（1 = 本次新编译，0 = 命中缓存）。Halo/Stride/默认阈值加载后固化进句柄，推理期不可改；类别名优先读模型同目录 metadata.yaml 的 class_names，缺失退化为 "1".."N"。</dd>
+</dl>
+<dl>
+<dt><a href="semseg_trt_predict.html"><code><span data-if="hdevelop" style="display:inline;">semseg_trt_predict</span><span data-if="dotnet" style="display:none;">SemsegTrtPredict</span><span data-if="python" style="display:none;">semseg_trt_predict</span><span data-if="cpp" style="display:none;">SemsegTrtPredict</span><span data-if="c" style="display:none;">semseg_trt_predict</span></code></a></dt>
+<dd>TensorRT 语义分割推理（推理策略与 OpenVINO 后端 semseg_predict 完全一致）。读字典里的 'InputImage'（byte 灰度或 3 通道图，收到什么顺序就按什么处理，通道语义由调用方保证）与选填 '阈值'（单个数值广播 / tuple 逐类，覆盖 semseg_trt_load_model 时固化的默认值，未覆盖到的类沿用加载值），写回 'LabelImage'（uint2 标签图，与原图同尺寸，0=背景，像素值=类号，与 '类号' 键一一对应）。图像两边都小于等于模型输入尺寸时不启用滑窗：等于直接送，小于四周补黑（原始域 0）后输出裁回原尺寸；大图按固化步长滑窗，每窗只取中心去掉一圈 Halo 的有效区，重叠处概率累加平均后 argmax，赢家是前景类且其平均概率达到该类阈值才保留，否则归背景。单线程。</dd>
 </dl>
 <dl>
 <dt><a href="spdlog_basic_logger_mt.html"><code><span data-if="hdevelop" style="display:inline;">spdlog_basic_logger_mt</span><span data-if="dotnet" style="display:none;">SpdlogBasicLoggerMt</span><span data-if="python" style="display:none;">spdlog_basic_logger_mt</span><span data-if="cpp" style="display:none;">SpdlogBasicLoggerMt</span><span data-if="c" style="display:none;">spdlog_basic_logger_mt</span></code></a></dt>
@@ -1777,7 +1813,7 @@ toggleLanguage(new_lang,1);return;}
 </dl>
 <dl>
 <dt><a href="yolo_seg_detect.html"><code><span data-if="hdevelop" style="display:inline;">yolo_seg_detect</span><span data-if="dotnet" style="display:none;">YoloSegDetect</span><span data-if="python" style="display:none;">yolo_seg_detect</span><span data-if="cpp" style="display:none;">YoloSegDetect</span><span data-if="c" style="display:none;">yolo_seg_detect</span></code></a></dt>
-<dd>YOLO26 实例分割检测。读字典里的 'InputImage' 与选填的 'ConfThreshold' 'MaskThreshold' 'NMSThreshold' '宽' '高' '步长' '步长X' '步长Y'，写回 'NumDetections' 'ClassIDs' 'Confidences' 'ClassLabelImage' 'BoundingBoxes'。自动识别两种导出格式（end2end=True 的 [1,300,D] NMS-free 输出与 end2end=False 的 [1,D,8400] 原始输出），大图自动滑窗 + NMS，掩膜以与原图等大的标签图（uint2，0=背景，像素值=类别ID+1）给出。</dd>
+<dd>YOLO26 实例分割检测。读字典里的 'InputImage' 与选填的 'ConfThreshold' 'MaskThreshold' 'NMSThreshold' '宽' '高' 'Overlap' '步长' '步长X' '步长Y'，写回 'NumDetections' 'ClassIDs' 'Confidences' 'ClassLabelImage' 'BoundingBoxes'。不做图像缩放：小于窗口尺寸的图左上对齐补 0 到窗口尺寸，大于窗口的图按重叠度滑窗（默认重叠 0.2，640 窗口即步长 512，可用 'Overlap' 或 '步长' 覆盖）。去重：窗口内 raw 输出用 IoU-NMS，跨窗口用 IoS（相交面积除以较小框面积，同类才比较），可合掉被窗口边界切开的同一目标。自动识别两种导出格式（end2end=True 的 [1,300,D] NMS-free 输出与 end2end=False 的 [1,D,8400] 原始输出），掩膜以与原图等大的标签图（uint2，0=背景，像素值=类别ID+1）给出。</dd>
 </dl>
 <!--OP_REF_FOOTER_START-->
 <hr>

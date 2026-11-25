@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" cs="00000000" name="cv_plane_fit_demo.hdev" version="24.11.3">
+<procedure name="main">
+<body>
+<c> * cv_plane_fit 例程：三维平面 z = a*x + b*y + c 鲁棒拟合（RANSAC + 内点最小二乘）</c>
+<c> * 合成 1000 个高度场点（真值 a=0.10, b=-0.05, c=2.0，噪声 sigma=0.005），</c>
+<c> * 追加 100 个远离真平面的飞点，验证 RANSAC 剔除与拟合精度。</c>
+<l>NIn := 1000</l>
+<l>X := rand(NIn) * 20 - 10</l>
+<l>Y := rand(NIn) * 20 - 10</l>
+<l>Z := 0.10 * X - 0.05 * Y + 2.0 + (rand(NIn) - 0.5) * 0.02</l>
+<l>NOut := 100</l>
+<l>Xo := rand(NOut) * 20 - 10</l>
+<l>Yo := rand(NOut) * 20 - 10</l>
+<l>Zo := 0.10 * Xo - 0.05 * Yo + 2.0 + 0.5</l>
+<l>X := [X, Xo]</l>
+<l>Y := [Y, Yo]</l>
+<l>Z := [Z, Zo]</l>
+<l>cv_plane_fit (X, Y, Z, 0.02, 2000, 0.99, 0, 1, 2654435769, A, B, C, InlierCount, Inliers)</l>
+<c> * 拟合精度断言</c>
+<l>if (abs(A - 0.10) &gt; 0.01)</l>
+<l>    throw('A out of tolerance')</l>
+<l>endif</l>
+<l>if (abs(B + 0.05) &gt; 0.01)</l>
+<l>    throw('B out of tolerance')</l>
+<l>endif</l>
+<l>if (abs(C - 2.0) &gt; 0.02)</l>
+<l>    throw('C out of tolerance')</l>
+<l>endif</l>
+<c> * 内点应为 1000 个原始点，且不含任何飞点（索引 &gt;= NIn）</c>
+<l>if (abs(InlierCount - NIn) &gt; 10)</l>
+<l>    throw('InlierCount out of tolerance')</l>
+<l>endif</l>
+<l>if (max(Inliers) &gt;= NIn)</l>
+<l>    throw('outlier index kept as inlier')</l>
+<l>endif</l>
+<l>if (|Inliers| != InlierCount)</l>
+<l>    throw('Inliers length != InlierCount')</l>
+<l>endif</l>
+<c> * 退化输入：全部 (x,y) 共线 -> 应报错（catch 验证）</c>
+<l>Xc := [0, 1, 2, 3, 4, 5]</l>
+<l>Yc := [0, 2, 4, 6, 8, 10]</l>
+<l>Zc := [1, 2, 3, 4, 5, 6]</l>
+<l>try</l>
+<l>    cv_plane_fit (Xc, Yc, Zc, 0.02, 2000, 0.99, 0, 1, 2654435769, A2, B2, C2, IC2, IL2)</l>
+<l>    throw('degenerate input should raise an error')</l>
+<l>catch (Exception)</l>
+<l>endtry</l>
+</body>
+</procedure>
+</hdevelop>

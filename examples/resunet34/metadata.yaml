@@ -1,0 +1,18 @@
+task: semseg
+arch: resunet34_mc3
+mode: multiclass
+num_classes: 4
+imgsz: 640
+precision: INT8
+model_file: semseg_640_int8.xml
+window: 640
+stride: 480
+threshold: 0.6
+input_layout: NCHW
+input_range: 0-255
+mean: [123.675, 116.28, 103.53]
+std: [58.395, 57.12, 57.375]
+bgr_to_rgb: true
+output: softmax_probability_channels
+quantization: nncf_ptq
+class_names: ['crack', 'chip', 'notch']

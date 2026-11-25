@@ -584,4 +584,448 @@ LinearFitResult linear_model_fit(const LinearModel& m,
     return result;
 }
 
+/*=============================================================================
+ * 圆拟合：RANSAC（核心去噪）→ 3σ 准则（可选精化）→ 几何最小二乘（最终精化）
+ *===========================================================================*/
+namespace {
+
+/* 三点定圆（2x2 线性系统，cv::solve）；三点共线/退化返回 false */
+bool circle_from_three(double x1, double y1, double x2, double y2,
+                       double x3, double y3,
+                       double& cx, double& cy, double& r)
+{
+    cv::Mat A(2, 2, CV_64F), B(2, 1, CV_64F), X;
+    A.at<double>(0, 0) = 2.0 * (x2 - x1);
+    A.at<double>(0, 1) = 2.0 * (y2 - y1);
+    A.at<double>(1, 0) = 2.0 * (x3 - x1);
+    A.at<double>(1, 1) = 2.0 * (y3 - y1);
+    B.at<double>(0, 0) = x2 * x2 + y2 * y2 - x1 * x1 - y1 * y1;
+    B.at<double>(1, 0) = x3 * x3 + y3 * y3 - x1 * x1 - y1 * y1;
+    if (!cv::solve(A, B, X, cv::DECOMP_LU))
+        return false;
+
+    cx = X.at<double>(0, 0);
+    cy = X.at<double>(1, 0);
+    const double dx = x1 - cx;
+    const double dy = y1 - cy;
+    r = std::sqrt(dx * dx + dy * dy);
+    return std::isfinite(cx) && std::isfinite(cy) && std::isfinite(r) && r > 0.0;
+}
+
+/* 径向残差：‖p - c‖ - r */
+inline double circle_radial_residual(double x, double y,
+                                     double cx, double cy, double r)
+{
+    const double dx = x - cx;
+    const double dy = y - cy;
+    return std::sqrt(dx * dx + dy * dy) - r;
+}
+
+/* 几何最小二乘（Gauss-Newton）：min Σ(‖p-c‖ - r)²
+ * 正规方程 3x3 用 cv::solve(SVD) 解，条件数差的点集不会像 LU 那样直接失败。 */
+void circle_refine_geometric(const std::vector<double>& row,
+                             const std::vector<double>& col,
+                             const std::vector<int>& idx,
+                             int max_iters, double tol,
+                             double& cx, double& cy, double& r)
+{
+    if (idx.size() < 3 || max_iters <= 0)
+        return;
+
+    for (int it = 0; it < max_iters; ++it) {
+        double a00 = 0, a01 = 0, a02 = 0, a11 = 0, a12 = 0, a22 = 0;
+        double b0 = 0, b1 = 0, b2 = 0;
+
+        for (size_t k = 0; k < idx.size(); ++k) {
+            const int i = idx[k];
+            const double x = col[(size_t)i];
+            const double y = row[(size_t)i];
+            const double dx = x - cx;
+            const double dy = y - cy;
+            double d = std::sqrt(dx * dx + dy * dy);
+            if (d < 1e-12) d = 1e-12;      // 点恰在圆心上：给极小下限防除零
+            const double res = d - r;
+            const double j0 = -dx / d;     // ∂res/∂cx
+            const double j1 = -dy / d;     // ∂res/∂cy
+            const double j2 = -1.0;        // ∂res/∂r
+
+            a00 += j0 * j0; a01 += j0 * j1; a02 += j0 * j2;
+            a11 += j1 * j1; a12 += j1 * j2; a22 += j2 * j2;
+            b0 -= j0 * res; b1 -= j1 * res; b2 -= j2 * res;
+        }
+
+        cv::Mat A(3, 3, CV_64F), b(3, 1, CV_64F), delta;
+        A.at<double>(0, 0) = a00; A.at<double>(0, 1) = a01; A.at<double>(0, 2) = a02;
+        A.at<double>(1, 0) = a01; A.at<double>(1, 1) = a11; A.at<double>(1, 2) = a12;
+        A.at<double>(2, 0) = a02; A.at<double>(2, 1) = a12; A.at<double>(2, 2) = a22;
+        b.at<double>(0, 0) = b0;  b.at<double>(1, 0) = b1;  b.at<double>(2, 0) = b2;
+
+        if (!cv::solve(A, b, delta, cv::DECOMP_SVD))
+            return;
+        const double dcx = delta.at<double>(0, 0);
+        const double dcy = delta.at<double>(1, 0);
+        const double dr  = delta.at<double>(2, 0);
+        if (!std::isfinite(dcx) || !std::isfinite(dcy) || !std::isfinite(dr))
+            return;
+
+        cx += dcx;
+        cy += dcy;
+        r  += dr;
+        if (std::sqrt(dcx * dcx + dcy * dcy + dr * dr) < tol)
+            return;
+    }
+}
+
+} // anonymous namespace
+
+int circle_fit(const std::vector<double>& row,
+               const std::vector<double>& col,
+               const CircleFitParams& p,
+               CircleFitResult& out)
+{
+    out = CircleFitResult();
+
+    const size_t n = row.size();
+    if (n != col.size())                            return 2;
+    if (n < 3)                                      return 1;
+    if (!(p.ransac_thresh > 0.0))                   return 2;
+    if (p.max_iters < 1)                            return 2;
+    if (!(p.confidence > 0.0 && p.confidence < 1.0))return 2;
+    if (p.min_inliers < 3)                          return 2;
+
+    const int ni = (int)n;
+
+    // ---- 1) RANSAC（核心去噪） ----
+    cv::RNG rng(p.seed != 0u ? p.seed : (unsigned int)cv::getTickCount());
+
+    int    best_count = 0;
+    double best_cx = 0.0, best_cy = 0.0, best_r = 0.0;
+    std::vector<int> best_inliers;
+
+    int needed = p.max_iters;
+    for (int iter = 0; iter < p.max_iters && iter < needed; ++iter) {
+        const int i1 = rng.uniform(0, ni);
+        int i2 = rng.uniform(0, ni);
+        while (i2 == i1) i2 = rng.uniform(0, ni);
+        int i3 = rng.uniform(0, ni);
+        while (i3 == i1 || i3 == i2) i3 = rng.uniform(0, ni);
+
+        double cx = 0.0, cy = 0.0, r = 0.0;
+        if (!circle_from_three(col[(size_t)i1], row[(size_t)i1],
+                               col[(size_t)i2], row[(size_t)i2],
+                               col[(size_t)i3], row[(size_t)i3],
+                               cx, cy, r))
+            continue;
+
+        std::vector<int> inl;
+        inl.reserve((size_t)ni);
+        for (int i = 0; i < ni; ++i) {
+            if (std::fabs(circle_radial_residual(col[(size_t)i], row[(size_t)i],
+                                                 cx, cy, r)) <= p.ransac_thresh)
+                inl.push_back(i);
+        }
+
+        if ((int)inl.size() > best_count) {
+            best_count = (int)inl.size();
+            best_cx = cx; best_cy = cy; best_r = r;
+            best_inliers.swap(inl);
+
+            // 自适应迭代数：N = log(1-conf) / log(1 - w^3)
+            const double w = (double)best_count / (double)ni;
+            const double p_all_out = 1.0 - w * w * w;
+            if (p_all_out <= 0.0) {
+                needed = iter + 1;                    // 全内点：立即收敛
+            } else {
+                const double ratio =
+                    std::log(1.0 - p.confidence) / std::log(p_all_out);
+                int k = (int)std::ceil(ratio);
+                if (k < 1) k = 1;
+                if (k < needed) needed = k;
+            }
+        }
+    }
+
+    if (best_count < p.min_inliers)
+        return 3;
+
+    double cx = best_cx, cy = best_cy, r = best_r;
+    std::vector<int> idx = best_inliers;
+
+    // ---- 2) 先用内点做一次几何最小二乘，给 3σ 一个稳定初值 ----
+    circle_refine_geometric(row, col, idx, p.max_ls_iters, p.ls_tol, cx, cy, r);
+
+    // ---- 3) 3σ 准则（可选精化） ----
+    if (p.sigma_mult > 0.0 && p.max_sigma_iters > 0 && idx.size() > 3) {
+        for (int it = 0; it < p.max_sigma_iters; ++it) {
+            double s2 = 0.0;
+            for (size_t k = 0; k < idx.size(); ++k) {
+                const double d = circle_radial_residual(
+                    col[(size_t)idx[k]], row[(size_t)idx[k]], cx, cy, r);
+                s2 += d * d;
+            }
+            const double sigma = std::sqrt(s2 / (double)idx.size());
+            if (!(sigma > 0.0))
+                break;
+
+            const double lim = p.sigma_mult * sigma;
+            std::vector<int> keep;
+            keep.reserve(idx.size());
+            for (size_t k = 0; k < idx.size(); ++k) {
+                const double d = circle_radial_residual(
+                    col[(size_t)idx[k]], row[(size_t)idx[k]], cx, cy, r);
+                if (std::fabs(d) <= lim)
+                    keep.push_back(idx[k]);
+            }
+            if (keep.size() == idx.size())
+                break;                                // 本轮无剔除
+            if (keep.size() < 3)
+                break;                                // 不能再剔
+
+            idx.swap(keep);
+            circle_refine_geometric(row, col, idx, p.max_ls_iters, p.ls_tol, cx, cy, r);
+        }
+    }
+
+    // ---- 4) 几何最小二乘最终精化 ----
+    if (p.refine_ls && idx.size() >= 3)
+        circle_refine_geometric(row, col, idx, p.max_ls_iters, p.ls_tol, cx, cy, r);
+
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(r) || r <= 0.0)
+        return 3;
+
+    // ---- 5) 汇总 ----
+    double s2 = 0.0;
+    out.inlier_mask.assign(n, 0);
+    for (size_t k = 0; k < idx.size(); ++k) {
+        const int i = idx[k];
+        const double d = circle_radial_residual(col[(size_t)i], row[(size_t)i],
+                                                cx, cy, r);
+        s2 += d * d;
+        out.inlier_mask[(size_t)i] = 1;
+    }
+
+    out.success      = true;
+    out.center_col   = cx;
+    out.center_row   = cy;
+    out.radius       = r;
+    out.inlier_count = (int)idx.size();
+    out.rms          = std::sqrt(s2 / (double)idx.size());
+    return 0;
+}
+
+int plane_fit(const std::vector<double>& x,
+              const std::vector<double>& y,
+              const std::vector<double>& z,
+              const PlaneFitParams& p,
+              PlaneFitResult& out)
+{
+    out = PlaneFitResult();
+
+    const size_t n = x.size();
+    if (n != y.size() || n != z.size())             return 2;
+    if (n < 3)                                      return 1;
+    if (!(p.dist_thresh > 0.0))                     return 2;
+    if (p.max_iters < 1)                            return 2;
+    if (!(p.confidence > 0.0 && p.confidence < 1.0))return 2;
+    if (p.refine_rounds < 0)                        return 2;
+
+    const int ni = (int)n;
+
+    // ---- 1) (x,y) 中心化：3x3 方程元素限制在数据尺度内 ----
+    double mx = 0.0, my = 0.0;
+    for (int i = 0; i < ni; ++i) { mx += x[(size_t)i]; my += y[(size_t)i]; }
+    mx /= (double)ni; my /= (double)ni;
+
+    double xy_scale = 1e-12;
+    for (int i = 0; i < ni; ++i) {
+        xy_scale = std::max(xy_scale, std::fabs(x[(size_t)i] - mx));
+        xy_scale = std::max(xy_scale, std::fabs(y[(size_t)i] - my));
+    }
+    const double tiny_det = 1e-10 * xy_scale * xy_scale;
+
+    // ---- 2) RANSAC 主循环（自适应迭代数） ----
+    cv::RNG rng(p.seed);
+
+    double best_a = 0.0, best_b = 0.0, best_c = 0.0;
+    int    best_count = 0;
+
+    int needed = p.max_iters;
+    for (int iter = 0; iter < p.max_iters && iter < needed; ++iter) {
+        const int i0 = rng.uniform(0, ni);
+        int i1 = rng.uniform(0, ni);
+        while (i1 == i0) i1 = rng.uniform(0, ni);
+        int i2 = rng.uniform(0, ni);
+        while (i2 == i0 || i2 == i1) i2 = rng.uniform(0, ni);
+
+        const double u0 = x[(size_t)i0] - mx, v0 = y[(size_t)i0] - my;
+        const double u1 = x[(size_t)i1] - mx, v1 = y[(size_t)i1] - my;
+        const double u2 = x[(size_t)i2] - mx, v2 = y[(size_t)i2] - my;
+
+        const double det = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0);
+        if (std::fabs(det) < tiny_det)
+            continue;                             // 投影共线，样本退化
+
+        Eigen::Matrix3d M;
+        M << u0, v0, 1.0,
+             u1, v1, 1.0,
+             u2, v2, 1.0;
+        const Eigen::Vector3d rhs(z[(size_t)i0], z[(size_t)i1], z[(size_t)i2]);
+        const Eigen::Vector3d abc = M.partialPivLu().solve(rhs);
+        if (!abc.allFinite())
+            continue;
+
+        const double a = abc(0), b = abc(1), c = abc(2);
+        const double scale = p.geometric_dist
+                           ? 1.0 / std::sqrt(a * a + b * b + 1.0)
+                           : 1.0;
+
+        int count = 0;
+        for (int i = 0; i < ni; ++i) {
+            const double r = std::fabs(
+                z[(size_t)i] - (a * (x[(size_t)i] - mx) + b * (y[(size_t)i] - my) + c));
+            if (r * scale <= p.dist_thresh)
+                ++count;
+        }
+
+        if (count > best_count) {
+            best_count = count;
+            best_a = a; best_b = b; best_c = c;
+
+            // 自适应迭代数：N = log(1-conf) / log(1 - w^3)，w^3 钳位防数值不稳定
+            const double w  = (double)count / (double)ni;
+            const double pw = std::min(1.0 - 1e-12, w * w * w);
+            const double ratio =
+                std::log(1.0 - p.confidence) / std::log(1.0 - pw);
+            int k = (int)std::ceil(ratio);
+            if (k < iter + 1) k = iter + 1;
+            if (k < needed) needed = k;
+        }
+    }
+
+    if (best_count < 3)
+        return 3;
+
+    // ---- 3) 内点精拟合（refine_rounds + 1 轮，逐轮重收集内点） ----
+    double a = best_a, b = best_b, c = best_c;
+    std::vector<int> idx;
+
+    const int rounds = p.refine_rounds + 1;
+    for (int round = 0; round < rounds; ++round) {
+        const double scale = p.geometric_dist
+                           ? std::sqrt(a * a + b * b + 1.0)
+                           : 1.0;
+        idx.clear();
+        idx.reserve((size_t)ni);
+        for (int i = 0; i < ni; ++i) {
+            const double r = std::fabs(
+                z[(size_t)i] - (a * (x[(size_t)i] - mx) + b * (y[(size_t)i] - my) + c));
+            if (r <= p.dist_thresh * scale)
+                idx.push_back(i);
+        }
+        if (idx.size() < 3)
+            break;                                // 保留上一轮结果
+
+        Eigen::MatrixXd A((Eigen::Index)idx.size(), 3);
+        Eigen::VectorXd zz((Eigen::Index)idx.size());
+        for (size_t j = 0; j < idx.size(); ++j) {
+            const int i = idx[j];
+            A((Eigen::Index)j, 0) = x[(size_t)i] - mx;
+            A((Eigen::Index)j, 1) = y[(size_t)i] - my;
+            A((Eigen::Index)j, 2) = 1.0;
+            zz((Eigen::Index)j)   = z[(size_t)i];
+        }
+
+        Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(A);
+        if (qr.rank() < 3)
+            break;                                // 内点 (x,y) 共线，保留上一轮
+        const Eigen::Vector3d sol = qr.solve(zz);
+        if (!sol.allFinite())
+            break;
+
+        a = sol(0); b = sol(1); c = sol(2);
+    }
+
+    // 坐标还原：c_out = c - a*mx - b*my
+    const double c_out = c - a * mx - b * my;
+
+    if (!std::isfinite(a) || !std::isfinite(b) || !std::isfinite(c_out))
+        return 3;
+
+    // ---- 4) 汇总（最终内点 = 用最终模型重收集一遍） ----
+    const double scale = p.geometric_dist
+                       ? std::sqrt(a * a + b * b + 1.0)
+                       : 1.0;
+    idx.clear();
+    out.inlier_mask.assign(n, 0);
+    double s2 = 0.0;
+    for (int i = 0; i < ni; ++i) {
+        const double r = std::fabs(
+            z[(size_t)i] - (a * x[(size_t)i] + b * y[(size_t)i] + c_out));
+        if (r <= p.dist_thresh * scale) {
+            idx.push_back(i);
+            out.inlier_mask[(size_t)i] = 1;
+            s2 += r * r;
+        }
+    }
+    if (idx.size() < 3)
+        return 3;
+
+    out.success      = true;
+    out.a            = a;
+    out.b            = b;
+    out.c            = c_out;
+    out.inlier_count = (int)idx.size();
+    out.rms          = std::sqrt(s2 / (double)idx.size());
+    return 0;
+}
+
+int plane_fit_multi(const std::vector<double>& x,
+                    const std::vector<double>& y,
+                    const std::vector<double>& z,
+                    const PlaneFitMultiParams& p,
+                    PlaneFitMultiResult& out)
+{
+    out = PlaneFitMultiResult();
+
+    const size_t n = x.size();
+    if (n != y.size() || n != z.size())                 return 2;
+    if (n < 3)                                          return 1;
+    if (p.max_planes < 1)                               return 2;
+    if (!(p.min_inlier_frac > 0.0 && p.min_inlier_frac <= 1.0)) return 2;
+
+    std::vector<int> remaining(n);
+    for (size_t i = 0; i < n; ++i) remaining[i] = (int)i;
+
+    for (int k = 0; k < p.max_planes && remaining.size() >= 3; ++k) {
+        std::vector<double> xs, ys, zs;
+        xs.reserve(remaining.size());
+        ys.reserve(remaining.size());
+        zs.reserve(remaining.size());
+        for (size_t i = 0; i < remaining.size(); ++i) {
+            xs.push_back(x[(size_t)remaining[i]]);
+            ys.push_back(y[(size_t)remaining[i]]);
+            zs.push_back(z[(size_t)remaining[i]]);
+        }
+
+        PlaneFitResult r;
+        const int code = plane_fit(xs, ys, zs, p.fit, r);
+        if (code != 0 || !r.success)
+            break;
+
+        if ((double)r.inlier_count < p.min_inlier_frac * (double)n)
+            break;                                // 内点太少，视为残余噪声
+
+        out.planes.push_back(r);
+
+        // 从剩余点中剔除本平面内点（inlier_mask 对应子数组顺序）
+        std::vector<int> rest;
+        rest.reserve(remaining.size() - (size_t)r.inlier_count);
+        for (size_t i = 0; i < remaining.size(); ++i)
+            if (!r.inlier_mask[i])
+                rest.push_back(remaining[i]);
+        remaining.swap(rest);
+    }
+
+    return out.planes.empty() ? 3 : 0;
+}
 } // namespace cvflow

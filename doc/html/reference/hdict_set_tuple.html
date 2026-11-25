@@ -1085,7 +1085,7 @@ toggleLanguage(new_lang,1);return;}
 <h1 id="sec_name">
 <span data-if="hdevelop" style="display:inline;">hdict_set_tuple</span><span data-if="c" style="display:none;">T_hdict_set_tuple</span><span data-if="cpp" style="display:none;">HdictSetTuple</span><span data-if="dotnet" style="display:none;">HdictSetTuple</span><span data-if="python" style="display:none;">hdict_set_tuple</span> (Operator)</h1>
 <h2>Name</h2>
-<p><code><span data-if="hdevelop" style="display:inline;">hdict_set_tuple</span><span data-if="c" style="display:none;">T_hdict_set_tuple</span><span data-if="cpp" style="display:none;">HdictSetTuple</span><span data-if="dotnet" style="display:none;">HdictSetTuple</span><span data-if="python" style="display:none;">hdict_set_tuple</span></code> — 写入元组值（hdict_core 的 set_dict_tuple）。键不存在则新建，已存在则覆盖旧值。数值与字符串都接受，多元素按数组整体存入。</p>
+<p><code><span data-if="hdevelop" style="display:inline;">hdict_set_tuple</span><span data-if="c" style="display:none;">T_hdict_set_tuple</span><span data-if="cpp" style="display:none;">HdictSetTuple</span><span data-if="dotnet" style="display:none;">HdictSetTuple</span><span data-if="python" style="display:none;">hdict_set_tuple</span></code> — 写入元组值（hdict_core 的 set_dict_tuple）。键不存在则新建，已存在则覆盖旧值。数值、字符串接受，多元素按数组整体存入。不支持句柄：HALCON 扩展包的 C 接口没有「把已有句柄作为输出参数传出」的通道（HPutPPar 只保证数值/字符串），传句柄会一致返回错误码 30060；需要在 HDevelop 里跨过程携带句柄时，请用 HALCON 原生 create_dict / set_dict_tuple，或直接走过程参数。</p>
 <h2 id="sec_synopsis">Signature</h2>
 <div data-if="hdevelop" style="display:inline;">
 <p>
@@ -1105,7 +1105,7 @@ toggleLanguage(new_lang,1);return;}
 </div>
 <div data-if="python" style="display:none;">
 <p>
-<code>def <b>hdict_set_tuple</b>(<a href="#HDict"><i>hdict</i></a>: HHandle, <a href="#Key"><i>key</i></a>: str, <a href="#Value"><i>value</i></a>: Sequence[Union[float, int, str]]) -&gt; None</code></p>
+<code>def <b>hdict_set_tuple</b>(<a href="#HDict"><i>hdict</i></a>: HHandle, <a href="#Key"><i>key</i></a>: str, <a href="#Value"><i>value</i></a>: Sequence[HTupleElementType]) -&gt; None</code></p>
 </div>
 <h2 id="sec_execution">Execution Information</h2>
 <ul>
@@ -1128,9 +1128,9 @@ toggleLanguage(new_lang,1);return;}
 </div>
   <div class="par">
 <div class="parhead">
-<span id="Value" class="parname"><b><code><span data-if="hdevelop" style="display:inline">Value</span><span data-if="c" style="display:none">Value</span><span data-if="cpp" style="display:none">Value</span><span data-if="dotnet" style="display:none">value</span><span data-if="python" style="display:none">value</span></code></b> (input_control)  </span><span>number-array <code>→</code> <span data-if="dotnet" style="display:none">HTuple</span><span data-if="python" style="display:none">Sequence[Union[float, int, str]]</span><span data-if="cpp" style="display:none">HTuple</span><span data-if="c" style="display:none">Htuple</span><span data-if="hdevelop" style="display:inline"> (real / </span><span data-if="hdevelop" style="display:inline">integer / </span><span data-if="hdevelop" style="display:inline">string)</span><span data-if="dotnet" style="display:none"> (<i>double</i> / </span><span data-if="dotnet" style="display:none">int / </span><span data-if="dotnet" style="display:none">long / </span><span data-if="dotnet" style="display:none">string)</span><span data-if="cpp" style="display:none"> (<i>double</i> / </span><span data-if="cpp" style="display:none">Hlong / </span><span data-if="cpp" style="display:none">HString)</span><span data-if="c" style="display:none"> (<i>double</i> / </span><span data-if="c" style="display:none">Hlong / </span><span data-if="c" style="display:none">char*)</span></span>
+<span id="Value" class="parname"><b><code><span data-if="hdevelop" style="display:inline">Value</span><span data-if="c" style="display:none">Value</span><span data-if="cpp" style="display:none">Value</span><span data-if="dotnet" style="display:none">value</span><span data-if="python" style="display:none">value</span></code></b> (input_control)  </span><span>tuple-array <code>→</code> <span data-if="dotnet" style="display:none">HTuple</span><span data-if="python" style="display:none">Sequence[HTupleElementType]</span><span data-if="cpp" style="display:none">HTuple</span><span data-if="c" style="display:none">Htuple</span><span data-if="hdevelop" style="display:inline"> (real / </span><span data-if="hdevelop" style="display:inline">integer / </span><span data-if="hdevelop" style="display:inline">string / </span><span data-if="hdevelop" style="display:inline">handle)</span><span data-if="dotnet" style="display:none"> (<i>double</i> / </span><span data-if="dotnet" style="display:none">int / </span><span data-if="dotnet" style="display:none">long / </span><span data-if="dotnet" style="display:none">string / </span><span data-if="dotnet" style="display:none">HHandle)</span><span data-if="cpp" style="display:none"> (<i>double</i> / </span><span data-if="cpp" style="display:none">Hlong / </span><span data-if="cpp" style="display:none">HString / </span><span data-if="cpp" style="display:none">HHandle)</span><span data-if="c" style="display:none"> (<i>double</i> / </span><span data-if="c" style="display:none">Hlong / </span><span data-if="c" style="display:none">char* / </span><span data-if="c" style="display:none">handle)</span></span>
 </div>
-<p class="pardesc">值：数值或字符串，多元素按数组存入。</p>
+<p class="pardesc">值：数值/字符串，多元素按数组整体存入。传句柄会报 30060（扩展接口无法输出已有句柄）。</p>
 </div>
 <h2 id="sec_module">Module</h2>
 <p>

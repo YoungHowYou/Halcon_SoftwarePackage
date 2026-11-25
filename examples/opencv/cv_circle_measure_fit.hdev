@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+<procedure name="main">
+<interface/>
+<body>
+<c>* =============================================================</c>
+<c>* cv_circle_measure_pos + cv_circle_fit</c>
+<c>*   1) 合成一个半径 100 的实心圆盘（亮目标 / 暗背景）</c>
+<c>*   2) 圆周均分 36 点做一维边缘测量，得到边缘点坐标</c>
+<c>*   3) 用 RANSAC + 3 sigma + 几何最小二乘反求圆心与半径</c>
+<c>* 输入顺序: Image, CenterRow, CenterColumn, Radius, NumPoints,</c>
+<c>*           AngleStart, AngleExtent, Length1, Length2, Sigma, Threshold, Transition</c>
+<c>* 输出顺序: Row, Column, Amplitude, Angle</c>
+<c>* =============================================================</c>
+<c>* ---- 1) 合成测试图像 ----</c>
+<l>gen_image_const (Image, 'byte', 400, 400)</l>
+<l>gen_circle (Circle, 200, 200, 100)</l>
+<l>overpaint_region (Image, Circle, 200, 'fill')</l>
+<c>* ---- 2) 圆周边缘测量：36 个均分点，径向半长 12（须小于半径）----</c>
+<l>cv_circle_measure_pos (Image, 200, 200, 100, 36, 0, 6.283185307179586, 12, 3, 1.0, 20.0, 0, Row, Column, Amplitude, Angle)</l>
+<l>NumMeasured := |Row|</l>
+<l>if (NumMeasured &lt; 30)</l>
+<l>    throw ('cv_circle_measure_pos: too few measured points')</l>
+<l>endif</l>
+<c>* ---- 3) 圆拟合 ----</c>
+<l>cv_circle_fit (Row, Column, 2.0, 2000, 0.99, 3, 3.0, 3, 1, 50, 1.0e-10, 12345, CenterRow, CenterColumn, Radius, InlierCount, Rms)</l>
+<c>* ---- 4) 精度校验 ----</c>
+<l>if (Radius &lt; 99.0 or Radius &gt; 101.0)</l>
+<l>    throw ('cv_circle_fit: radius out of tolerance')</l>
+<l>endif</l>
+<l>if (CenterRow &lt; 199.0 or CenterRow &gt; 201.0 or CenterColumn &lt; 199.0 or CenterColumn &gt; 201.0)</l>
+<l>    throw ('cv_circle_fit: center out of tolerance')</l>
+<l>endif</l>
+<l>if (InlierCount &lt; 30)</l>
+<l>    throw ('cv_circle_fit: too few inliers')</l>
+<l>endif</l>
+<c>* ---- 5) 顺带验证圆弧模式（0..90 度，9 点）----</c>
+<l>cv_circle_measure_pos (Image, 200, 200, 100, 9, 0, 1.5707963267948966, 12, 3, 1.0, 20.0, 0, RowArc, ColumnArc, AmplitudeArc, AngleArc)</l>
+<l>if (|RowArc| &lt; 1)</l>
+<l>    throw ('cv_circle_measure_pos: arc mode returned no points')</l>
+<l>endif</l>
+</body>
+<docu id="main">
+<parameters/>
+</docu>
+</procedure>
+</hdevelop>

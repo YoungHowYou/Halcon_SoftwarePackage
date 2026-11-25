@@ -1,3 +1,736 @@
+cv_resize<- Ccv_resize[image:imageOut:width,height,fx,fy,interpolation:]
+short.german
+  Resize an image using OpenCV.;
+
+short.english
+  缩放图像，1:1 对应 cv::resize(src, dst, dsize, fx, fy, interpolation)。Width/Height 同时大于 0 时作为输出尺寸 dsize；否则按 Fx/Fy 比例缩放（OpenCV 语义：dsize 为空才用 fx/fy；两者都为 0 时报错）。Interpolation 可传枚举字符串 nearest(0)/linear(1)/area(2)/cubic(3)/lanczos4(4)（大小写不敏感）或 OpenCV 整数常量，默认 1=INTER_LINEAR。支持 byte/uint2/real 单通道，输出与输入同类型。;
+
+module
+  foundation;
+
+chapter.german
+  BenutzerErweiterungen;
+
+chapter.english
+  UserExtensions;
+
+keywords.english
+  UserExtensions, Resize, Scale, OpenCV;
+
+parallelization
+  process_exclusively: false;
+  process_locally:     false;
+  process_mutual:      false;
+  method:              none;
+
+parameter
+  image:             input_object;
+  description.english: 输入单通道图像（byte/uint2/real）。;
+  sem_type:           image;
+  multivalue:         optional;
+
+parameter
+  imageOut:           output_object;
+  description.english: 输出图像，类型与输入一致，尺寸由 Width/Height 或 Fx/Fy 决定。;
+  sem_type:           image;
+  multivalue:         optional;
+
+parameter
+  width:             input_control;
+  description.english: 输出宽度；与 Height 同时大于 0 时按此尺寸输出，否则改用 Fx/Fy。;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     0;
+
+parameter
+  height:            input_control;
+  description.english: 输出高度；与 Width 同时大于 0 时按此尺寸输出，否则改用 Fx/Fy。;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     0;
+
+parameter
+  fx:                input_control;
+  description.english: 水平缩放比例；Width/Height 均为 0 时生效，须大于 0。;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     0.0;
+
+parameter
+  fy:                input_control;
+  description.english: 垂直缩放比例；Width/Height 均为 0 时生效，须大于 0。;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     0.0;
+
+parameter
+  interpolation:     input_control;
+  description.english: 插值方式：nearest(0)/linear(1)/area(2)/cubic(3)/lanczos4(4)，大小写不敏感，也可直接传 OpenCV 整数常量，默认 1=INTER_LINEAR。;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         string,integer;
+  default_value:     1;
+
+cv_plane_fit_multi<- Ccv_plane_fit_multi[::X,Y,Z,DistThresh,MaxIters,Confidence,GeometricDist,RefineRounds,Seed,MaxPlanes,MinInlierFrac:A,B,C,InlierCount,NumPlanes]
+short.german
+  Extrahiert mehrere Ebenen z = a*x + b*y + c per sequentiellem RANSAC.;
+
+short.english
+  顺序多平面提取（算法本体在 cv_flow 库 cvflow::plane_fit_multi）：反复执行 plane_fit → 剔除其内点 → 在剩余点上再拟合，直到内点占比低于 MinInlierFrac 或达到 MaxPlanes。数据含多个平面结构（台阶/多表面）时，避免次结构被当成离群点丢弃——每个结构各自得到一个平面，A/B/C/InlierCount 按平面逐个输出（第 i 个平面的系数为 A[i]/B[i]/C[i]），NumPlanes 为实际提取的平面数。局限：若一个平面能"穿过"多个密集小簇（簇尺寸 × 台阶高/簇间距 < DistThresh），单次拟合会把多簇吞成一个假象平面，本算子无法区分——此时应按 XY 位置先分簇再分别调用 cv_plane_fit。;
+
+module
+  foundation;
+
+chapter.german
+  BenutzerErweiterungen;
+
+chapter.english
+  UserExtensions;
+
+keywords.english
+  UserExtensions, Fit, Plane, RANSAC, 3D, Multi;
+
+parallelization
+  process_exclusively: false;
+  process_locally:     false;
+  process_mutual:      false;
+  method:              none;
+
+parameter
+  X:                 input_control;
+  description.english: 三维点 x 坐标元组（长度须与 Y、Z 相同，至少 3 个）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real,integer;
+
+parameter
+  Y:                 input_control;
+  description.english: 三维点 y 坐标元组（长度须与 X、Z 相同）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real,integer;
+
+parameter
+  Z:                 input_control;
+  description.english: 三维点 z 坐标元组（长度须与 X、Y 相同）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real,integer;
+
+parameter
+  DistThresh:        input_control;
+  description.english: 内点阈值（与 Z 同单位，须大于 0）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     0.02;
+  assertion:         DistThresh > 0.0;
+
+parameter
+  MaxIters:          input_control;
+  description.english: RANSAC 最大迭代次数;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     2000;
+  assertion:         MaxIters >= 1;
+
+parameter
+  Confidence:        input_control;
+  description.english: 自适应提前退出的置信度，须在 (0,1) 开区间内;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     0.99;
+
+parameter
+  GeometricDist:     input_control;
+  description.english: 内点距离定义：0=竖直残差（默认，推荐高度场），1=垂直距离;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     0;
+  assertion:         GeometricDist == 0 || GeometricDist == 1;
+
+parameter
+  RefineRounds:      input_control;
+  description.english: 精拟合额外轮数（总次数 = 本值 + 1，须大于等于 0）;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     1;
+  assertion:         RefineRounds >= 0;
+
+parameter
+  Seed:              input_control;
+  description.english: RANSAC 随机种子，固定值保证结果可复现;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     2654435769;
+
+parameter
+  MaxPlanes:         input_control;
+  description.english: 最多提取平面数（须大于等于 1）;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     3;
+  assertion:         MaxPlanes >= 1;
+
+parameter
+  MinInlierFrac:     input_control;
+  description.english: 内点占比下限（占原始总点数，须在 (0,1]），某轮内点占比低于此值即停止提取;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     0.05;
+  assertion:         MinInlierFrac > 0.0 && MinInlierFrac <= 1.0;
+
+parameter
+  A:                 output_control;
+  description.english: 各平面的系数 a（第 i 个平面为 A[i]，z = a*x + b*y + c）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real;
+
+parameter
+  B:                 output_control;
+  description.english: 各平面的系数 b（第 i 个平面为 B[i]）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real;
+
+parameter
+  C:                 output_control;
+  description.english: 各平面的系数 c（第 i 个平面为 C[i]）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real;
+
+parameter
+  InlierCount:       output_control;
+  description.english: 各平面的最终内点数（第 i 个平面为 InlierCount[i]）;
+  default_type:      integer;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         integer;
+
+parameter
+  NumPlanes:         output_control;
+  description.english: 实际提取的平面数（1 至 MaxPlanes）;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+cv_plane_fit<- Ccv_plane_fit[::X,Y,Z,DistThresh,MaxIters,Confidence,GeometricDist,RefineRounds,Seed:A,B,C,InlierCount,Inliers]
+short.german
+  Passt eine Ebene z = a*x + b*y + c an 3D-Punkte an (RANSAC + Kleinste Quadrate).;
+
+short.english
+  三维平面鲁棒拟合（算法本体在 cv_flow 库 cvflow::plane_fit），流程为 (x,y) 中心化 → RANSAC 粗筛 → 内点竖直残差最小二乘精拟合（RefineRounds+1 轮重收集）。拟合显式高度场平面 z = a*x + b*y + c，对少量离群点鲁棒；X/Y/Z 为等长三维点坐标元组（至少 3 个点）。DistThresh 为内点阈值（与 Z 同单位，竖直残差或垂直距离由 GeometricDist 决定：0=竖直残差（默认，推荐高度场），1=垂直距离 d=|r|/sqrt(1+a^2+b^2)）；MaxIters/Confidence 控制 RANSAC 自适应迭代；Seed 固定随机种子保证可复现。注意：无法表示竖直平面，数据若实为竖直平面会返回病态解（|a|、|b| 极大），调用方应校验 a*a+b*b 足够小且内点过半；InlierCount/Inliers/Rms 可用于判断结果可信度（Rms 为内点竖直残差均方根）。;
+
+module
+  foundation;
+
+chapter.german
+  BenutzerErweiterungen;
+
+chapter.english
+  UserExtensions;
+
+keywords.english
+  UserExtensions, Fit, Plane, RANSAC, 3D;
+
+parallelization
+  process_exclusively: false;
+  process_locally:     false;
+  process_mutual:      false;
+  method:              none;
+
+parameter
+  X:                 input_control;
+  description.english: 三维点 x 坐标元组（长度须与 Y、Z 相同，至少 3 个）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real,integer;
+
+parameter
+  Y:                 input_control;
+  description.english: 三维点 y 坐标元组（长度须与 X、Z 相同）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real,integer;
+
+parameter
+  Z:                 input_control;
+  description.english: 三维点 z 坐标元组（长度须与 X、Y 相同）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real,integer;
+
+parameter
+  DistThresh:        input_control;
+  description.english: 内点阈值（与 Z 同单位，须大于 0）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     0.02;
+  assertion:         DistThresh > 0.0;
+
+parameter
+  MaxIters:          input_control;
+  description.english: RANSAC 最大迭代次数;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     2000;
+  assertion:         MaxIters >= 1;
+
+parameter
+  Confidence:        input_control;
+  description.english: 自适应提前退出的置信度，须在 (0,1) 开区间内;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     0.99;
+
+parameter
+  GeometricDist:     input_control;
+  description.english: 内点距离定义：0=竖直残差（默认，推荐高度场），1=垂直距离;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     0;
+  assertion:         GeometricDist == 0 || GeometricDist == 1;
+
+parameter
+  RefineRounds:      input_control;
+  description.english: 精拟合额外轮数（总次数 = 本值 + 1，须大于等于 0）;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     1;
+  assertion:         RefineRounds >= 0;
+
+parameter
+  Seed:              input_control;
+  description.english: RANSAC 随机种子，固定值保证结果可复现;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     2654435769;
+
+parameter
+  A:                 output_control;
+  description.english: 平面系数 a（z = a*x + b*y + c）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real;
+
+parameter
+  B:                 output_control;
+  description.english: 平面系数 b（z = a*x + b*y + c）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real;
+
+parameter
+  C:                 output_control;
+  description.english: 平面系数 c（z = a*x + b*y + c）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real;
+
+parameter
+  InlierCount:       output_control;
+  description.english: 最终内点数;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+
+parameter
+  Inliers:           output_control;
+  description.english: 最终内点索引元组（0 基，对应 X/Y/Z 的元素位置）;
+  default_type:      integer;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         integer;
+cv_circle_measure_pos<- Ccv_circle_measure_pos[image::CenterRow,CenterColumn,Radius,NumPoints,AngleStart,AngleExtent,Length1,Length2,Sigma,Threshold,Transition:Row,Column,Amplitude,Angle]
+short.german
+  Misst kreisförmig angeordnete Kanten mit einem eindimensionalen Gaußfilter (OpenCV).;
+
+short.english
+  圆周边缘测量（算法本体在 cv_flow 库 cvflow::circle_measure_pos）。把整圆或一段圆弧均分为 NumPoints 个采样点（theta_i = AngleStart + i*AngleExtent/NumPoints），以每个采样点为测量矩形中心、theta_i 为主轴方向（径向朝外）调用一维边缘测量；某个采样点命中多条边缘时只保留离圆心最远的那条。输出按圆周角递增排列的边缘行/列坐标、振幅与该点的圆周角。Length1 是径向半长，Length2 是切向半宽；Length1 若大于等于 Radius，测量矩形会越过圆心、可能把对侧边缘当成"最远"结果。未见边缘的采样点直接跳过，故输出长度可能小于 NumPoints。;
+
+module
+  foundation;
+
+chapter.german
+  BenutzerErweiterungen;
+
+chapter.english
+  UserExtensions;
+
+keywords.english
+  UserExtensions, Measure, Edge, Circle, OpenCV;
+
+parallelization
+  process_exclusively: false;
+  process_locally:     false;
+  process_mutual:      false;
+  method:              none;
+
+parameter
+  image:             input_object;
+  description.english: 单通道 byte / uint2 / real（内部转 byte）;
+  sem_type:           image;
+  multivalue:         optional;
+
+parameter
+  CenterRow:         input_control;
+  description.english: 圆心行坐标 y;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          circle.center.y;
+  type_list:         real,integer;
+  default_value:     0.0;
+
+parameter
+  CenterColumn:      input_control;
+  description.english: 圆心列坐标 x;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          circle.center.x;
+  type_list:         real,integer;
+  default_value:     0.0;
+
+parameter
+  Radius:            input_control;
+  description.english: 圆周半径（像素，须大于 0）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          circle.radius;
+  type_list:         real,integer;
+  default_value:     50.0;
+  assertion:         Radius > 0.0;
+
+parameter
+  NumPoints:         input_control;
+  description.english: 均分点数（须大于 0；整圆时首尾不重复）;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     36;
+  assertion:         NumPoints > 0;
+
+parameter
+  AngleStart:        input_control;
+  description.english: 起始圆周角（弧度，x 轴正向为 0，逆时针为正）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     0.0;
+
+parameter
+  AngleExtent:       input_control;
+  description.english: 张角（弧度，2*pi 为整圆，可为负表示顺时针）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     6.283185307179586;
+
+parameter
+  Length1:           input_control;
+  description.english: 沿主轴（径向）半长，须大于等于 1;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     10.0;
+  assertion:         Length1 >= 1.0;
+
+parameter
+  Length2:           input_control;
+  description.english: 垂直主轴（切向）半宽;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     3.0;
+
+parameter
+  Sigma:             input_control;
+  description.english: 高斯平滑标准差，须大于 0;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     1.0;
+  assertion:         Sigma > 0.0;
+
+parameter
+  Threshold:         input_control;
+  description.english: 振幅阈值（边缘两侧灰度差下限）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     5.0;
+
+parameter
+  Transition:        input_control;
+  description.english: 极性：0=全部，1=亮到暗（振幅为正），-1=暗到亮（振幅为负）;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     0;
+
+parameter
+  Row:               output_control;
+  description.english: 边缘行坐标（按圆周角递增，可能与 Column 长度相同）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real;
+
+parameter
+  Column:            output_control;
+  description.english: 边缘列坐标;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real;
+
+parameter
+  Amplitude:         output_control;
+  description.english: 所选边缘的振幅（带符号）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real;
+
+parameter
+  Angle:             output_control;
+  description.english: 该采样点的圆周角（弧度）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real;
+
+cv_circle_fit<- Ccv_circle_fit[::Row,Column,RansacThresh,MaxIters,Confidence,MinInliers,SigmaMult,MaxSigmaIters,RefineLS,MaxLSIters,LSTol,Seed:CenterRow,CenterColumn,Radius,InlierCount,Rms]
+short.german
+  Passt einen Kreis an Punktwolken an (RANSAC + 3-Sigma + geometrische Kleinste Quadrate).;
+
+short.english
+  圆周拟合（算法本体在 cv_flow 库 cvflow::circle_fit），流程为 RANSAC 去噪、3 sigma 准则精化、几何最小二乘最终精化，残差统一用真实径向距离 |norm(p-c)-r| 而非代数距离。典型用法是把 cv_circle_measure_pos 得到的 Row/Column 直接喂进来求圆心与半径。RansacThresh 为内点阈值（像素），MaxIters/Confidence 控制 RANSAC 迭代，MinInliers 是成功所需的内部点数下限，SigmaMult 小于等于 0 表示关闭 3 sigma 步，RefineLS 控制是否做最终几何最小二乘，Seed 传 0 表示按时间取随机种子（不可复现）。InlierCount/Rms 可用于判断结果可信度。;
+
+module
+  foundation;
+
+chapter.german
+  BenutzerErweiterungen;
+
+chapter.english
+  UserExtensions;
+
+keywords.english
+  UserExtensions, Fit, Circle, RANSAC, OpenCV;
+
+parallelization
+  process_exclusively: false;
+  process_locally:     false;
+  process_mutual:      false;
+  method:              none;
+
+parameter
+  Row:               input_control;
+  description.english: 采样点行坐标元组;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real,integer;
+
+parameter
+  Column:            input_control;
+  description.english: 采样点列坐标元组（长度须与 Row 相同）;
+  default_type:      real;
+  multivalue:        true;
+  sem_type:          number;
+  type_list:         real,integer;
+
+parameter
+  RansacThresh:      input_control;
+  description.english: 内点阈值（径向距离，像素，须大于 0）;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     2.0;
+  assertion:         RansacThresh > 0.0;
+
+parameter
+  MaxIters:          input_control;
+  description.english: RANSAC 最大迭代次数;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     2000;
+  assertion:         MaxIters >= 1;
+
+parameter
+  Confidence:        input_control;
+  description.english: 自适应提前退出的置信度，须在 (0,1) 开区间内;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     0.99;
+
+parameter
+  MinInliers:        input_control;
+  description.english: 成功所需内点数下限（须大于等于 3）;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     3;
+  assertion:         MinInliers >= 3;
+
+parameter
+  SigmaMult:         input_control;
+  description.english: 3 sigma 剔除倍数，小于等于 0 表示关闭该步;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     3.0;
+
+parameter
+  MaxSigmaIters:     input_control;
+  description.english: 3 sigma 迭代轮数上限;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     3;
+
+parameter
+  RefineLS:          input_control;
+  description.english: 是否做最终几何最小二乘精化：0=否，1=是;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     1;
+
+parameter
+  MaxLSIters:        input_control;
+  description.english: 几何最小二乘 Gauss-Newton 迭代上限;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     50;
+
+parameter
+  LSTol:             input_control;
+  description.english: 几何最小二乘的参数增量收敛阈值;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real,integer;
+  default_value:     1e-10;
+
+parameter
+  Seed:              input_control;
+  description.english: 随机种子，0 表示按时间取（结果不可复现）;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+  default_value:     12345;
+
+parameter
+  CenterRow:         output_control;
+  description.english: 拟合圆心行坐标;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          circle.center.y;
+  type_list:         real;
+
+parameter
+  CenterColumn:      output_control;
+  description.english: 拟合圆心列坐标;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          circle.center.x;
+  type_list:         real;
+
+parameter
+  Radius:            output_control;
+  description.english: 拟合圆半径;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          circle.radius;
+  type_list:         real;
+
+parameter
+  InlierCount:       output_control;
+  description.english: 参与最终拟合的内点数;
+  default_type:      integer;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         integer;
+
+parameter
+  Rms:               output_control;
+  description.english: 内点径向残差的均方根;
+  default_type:      real;
+  multivalue:        false;
+  sem_type:          number;
+  type_list:         real;
 cv_in_range<- Ccv_in_range[image:imageOut:lowerb,upperb:]
 short.german
   Segmentieren eines Bildes nach Wertebereich mit OpenCV (cv::inRange).;
@@ -631,7 +1364,7 @@ short.german
   Laplace Filter.;
   
 short.english
-  几何变换重映射，对应 cv::remap。InputImage/OutputImage/MapX/MapY 以 HDict 对象传入（uint2 输入，real 映射图）；每个像素按映射表取源坐标，支持桶形/枕形畸变校正等。;
+  几何变换重映射，对应 cv::remap。InputImage/OutputImage/MapX/MapY 以 dict 对象传入（uint2 输入，real 映射图）；每个像素按映射表取源坐标，支持桶形/枕形畸变校正等。;
 
 module
   foundation;
@@ -653,7 +1386,7 @@ parallelization
 
 parameter
   hv_DictHandle:      input_control;
-  description.english: HDict 句柄（hdict_create 创建）：键 InputImage=输入图、OutputImage=输出图、MapX/MapY=映射图。;
+  description.english: HALCON 原生 dict 句柄（create_dict 创建）：键 InputImage=输入图、OutputImage=输出图、MapX/MapY=映射图。;
   default_type:       handle;
   multivalue:         false;
   sem_type:           handle;
@@ -1352,7 +2085,7 @@ short.german
   ORB feature detection and descriptor computation using OpenCV.;
 
 short.english
-  ORB 特征检测与描述子计算，对应 cv::ORB。输入为 8 位单通道图像（以 HDict 对象 InputImage 传入）；输出关键点坐标/数量与描述子（byte，32×N）写回同一 HDict。检测参数经 HDict 键全开放（NFeatures/ScaleFactor/NLevels/EdgeThreshold/FirstLevel/WTA_K/ScoreType/PatchSize/FastThreshold），未设键取 OpenCV 默认。;
+  ORB 特征检测与描述子计算，对应 cv::ORB。输入为 8 位单通道图像（以 dict 对象 InputImage 传入）；输出关键点坐标/数量与描述子（byte，32×N）写回同一 dict。检测参数经 dict 键全开放（NFeatures/ScaleFactor/NLevels/EdgeThreshold/FirstLevel/WTA_K/ScoreType/PatchSize/FastThreshold），未设键取 OpenCV 默认。;
 
 module
   foundation;
@@ -1374,7 +2107,7 @@ parallelization
 
 parameter
   DictHandle:         input_control;
-  description.english: HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。;
+  description.english: HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。;
   default_type:       handle;
   multivalue:         false;
   sem_type:           handle;
@@ -1386,7 +2119,7 @@ short.german
   AKAZE feature detection and descriptor computation using OpenCV.;
 
 short.english
-  AKAZE 特征检测与描述子计算，对应 cv::AKAZE。输入 8 位单通道图像，输出关键点与描述子写回 HDict。参数经 HDict 键全开放（DescriptorType/Threshold/NOctaves/NOctaveLayers/Diffusivity 等），未设取默认。;
+  AKAZE 特征检测与描述子计算，对应 cv::AKAZE。输入 8 位单通道图像，输出关键点与描述子写回 dict。参数经 dict 键全开放（DescriptorType/Threshold/NOctaves/NOctaveLayers/Diffusivity 等），未设取默认。;
 
 module
   foundation;
@@ -1408,7 +2141,7 @@ parallelization
 
 parameter
   DictHandle:         input_control;
-  description.english: HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。;
+  description.english: HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。;
   default_type:       handle;
   multivalue:         false;
   sem_type:           handle;
@@ -1420,7 +2153,7 @@ short.german
   SIFT feature detection and descriptor computation using OpenCV.;
 
 short.english
-  SIFT 特征检测与描述子计算，对应 cv::SIFT。输入 8 位单通道图像，输出 128 维浮点描述子。参数经 HDict 键全开放（NFeatures/NOctaveLayers/ContrastThreshold/EdgeThreshold/Sigma）。;
+  SIFT 特征检测与描述子计算，对应 cv::SIFT。输入 8 位单通道图像，输出 128 维浮点描述子。参数经 dict 键全开放（NFeatures/NOctaveLayers/ContrastThreshold/EdgeThreshold/Sigma）。;
 
 module
   foundation;
@@ -1442,7 +2175,7 @@ parallelization
 
 parameter
   DictHandle:         input_control;
-  description.english: HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。;
+  description.english: HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。;
   default_type:       handle;
   multivalue:         false;
   sem_type:           handle;
@@ -1454,7 +2187,7 @@ short.german
   BF KNN feature matching with Lowe's ratio test using OpenCV.;
 
 short.english
-  BF 暴力匹配，对应 cv::BFMatcher。参考/目标描述子以 HDict 图像传入，输出匹配索引与良好匹配数写回 HDict。CrossCheck=1 时走 bf.match()（互为最佳匹配），=0 时走 knnMatch+Lowe ratio test（K≥2）。NormType 默认 NORM_HAMMING，适配 ORB/AKAZE 二进制描述子。;
+  BF 暴力匹配，对应 cv::BFMatcher。参考/目标描述子以 dict 图像传入，输出匹配索引与良好匹配数写回 dict。CrossCheck=1 时走 bf.match()（互为最佳匹配），=0 时走 knnMatch+Lowe ratio test（K≥2）。NormType 默认 NORM_HAMMING，适配 ORB/AKAZE 二进制描述子。;
 
 module
   foundation;
@@ -1476,7 +2209,7 @@ parallelization
 
 parameter
   DictHandle:         input_control;
-  description.english: HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。;
+  description.english: HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。;
   default_type:       handle;
   multivalue:         false;
   sem_type:           handle;
@@ -1488,7 +2221,7 @@ short.german
   Estimate partial affine transformation using RANSAC (OpenCV).;
 
 short.english
-  部分仿射变换估计（4 自由度：平移+旋转+各向同性缩放），对应 cv::estimateAffinePartial2D。源/目标点集经 HDict 元组传入（各 ≥3 点），结果 HomMat2D（2×3 展开）/Success/InlierCount 及平移/角度/缩放写回 HDict；Method/MaxIters/Confidence/RefineIters 经 HDict 键可调。;
+  部分仿射变换估计（4 自由度：平移+旋转+各向同性缩放），对应 cv::estimateAffinePartial2D。源/目标点集经 dict 元组传入（各 ≥3 点），结果 HomMat2D（2×3 展开）/Success/InlierCount 及平移/角度/缩放写回 dict；Method/MaxIters/Confidence/RefineIters 经 dict 键可调。;
 
 module
   foundation;
@@ -1510,7 +2243,7 @@ parallelization
 
 parameter
   DictHandle:         input_control;
-  description.english: HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。;
+  description.english: HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。;
   default_type:       handle;
   multivalue:         false;
   sem_type:           handle;
@@ -1521,7 +2254,7 @@ short.german
   Estimate rigid transformation (rotation + translation) using RANSAC (OpenCV).;
 
 short.english
-  刚体变换估计（平移+旋转，无缩放），自实现 RANSAC：每轮采样 2 点对闭式解 cos/sin+平移，统计内点取最优。点集经 HDict 传入，MaxIter/Seed 可调；结果 HomMat2D/角度/平移写回 HDict，Scale 恒为 1.0。;
+  刚体变换估计（平移+旋转，无缩放），自实现 RANSAC：每轮采样 2 点对闭式解 cos/sin+平移，统计内点取最优。点集经 dict 传入，MaxIter/Seed 可调；结果 HomMat2D/角度/平移写回 dict，Scale 恒为 1.0。;
 
 module
   foundation;
@@ -1543,7 +2276,7 @@ parallelization
 
 parameter
   DictHandle:         input_control;
-  description.english: HDict 句柄（hdict_create 创建）：设置项以键值传入，未设取默认；结果写回同一 HDict。;
+  description.english: HALCON 原生 dict 句柄（create_dict 创建）：设置项以键值传入，未设取默认；结果写回同一 dict。;
   default_type:       handle;
   multivalue:         false;
   sem_type:           handle;

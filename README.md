@@ -6,6 +6,7 @@ HALCON Extension Package -- 为 [MVTec HALCON](https://www.mvtec.com/products/ha
 
 - [功能模块](#功能模块)
 - [OpenVINO / YOLO 扩展算子](#openvino--yolo-扩展算子)
+- [TensorRT 扩展算子（ResUNet34 语义分割）](#tensorrt-扩展算子resunet34-语义分割)
 - [OpenCV & Exiv2 扩展算子](#opencv--exiv2-扩展算子)
 - [Dict 扩展算子（hdict_core / hparams_core）](#dict-扩展算子hdict_core--hparams_core)
 - [参数配置窗口扩展算子（parm_ui）](#参数配置窗口扩展算子parm_ui)
@@ -146,6 +147,15 @@ HALCON Extension Package -- 为 [MVTec HALCON](https://www.mvtec.com/products/ha
 
 详细文档见下文「OpenVINO / YOLO 扩展算子」；例程 `examples/yolo/`。
 
+### TensorRT 语义分割（ONNX → engine 编译缓存）
+
+* `semseg_trt_load_model` / `semseg_trt_predict` —— 直接吃 ONNX，首次加载把模型编译成 TensorRT engine
+  并存到 ONNX 同目录，之后命中缓存直接反序列化。字典键与 OpenVINO 版的 `semseg_load_model` / `semseg_predict`
+  一致（多几个 engine 相关键），**推理策略逐行共用**（同一份 `seg::predict_with`）。
+* 算法本体在 **`seg_core/`**（`seg::TrtModel` + `seg_capi` 的 `seg_trt_*`），HALCON-free，可单独调用。
+
+详细文档见下文「TensorRT 扩展算子」；例程 `examples/semseg_trt_demo.hdev`。
+
 ## OpenVINO / YOLO 扩展算子
 
 定义于 `def/Halcon_OpenVino.def`，实现于 `source/Halcon_OpenVino.cpp`，算法本体在 `yolo_core/`（HALCON-free）。
@@ -155,12 +165,60 @@ HALCON Extension Package -- 为 [MVTec HALCON](https://www.mvtec.com/products/ha
 - 推理 hint：非 CPU 设备（GPU/NPU）对 f32 模型强制 `f32 + ACCURACY`（防 Intel GPU 自动降 FP16 导致坐标溢出）；
   CPU 用插件默认的 `PERFORMANCE`（`ACCURACY` 在 CPU 上更慢）
 - 句柄 TAG：`Openvino` = `0xC0FFEE70`（即「自研AIcpu」，见下文「句柄 TAG 分配表」）
-- **字典参数一律是本包的 HDict 句柄**（`hdict_create` / `hdict_set_tuple` / `hdict_get_tuple` / `hdict_set_object` / `hdict_get_object`），
-  算子内部与 `yolo_capi` 之间**零拷贝**（同一个字典对象），不要传 HALCON 原生 `create_dict` 的句柄。
+- **字典参数一律是 HALCON 原生 dict**（`create_dict` / `set_dict_tuple` / `get_dict_tuple` / `set_dict_object` / `get_dict_object`），
+  与 **halconLite 扩展包**的同名算子接口完全一致（两边脚本可互换）。supply 在算子边界把原生 dict 搬成
+  `hdict_core` 的 `DictPtr` 交给 `yolo_capi`（内部表示，脚本侧看不到），算子返回前把新增/改动过的键回写进调用方 dict。
+  > 本包自建的 `HDict` 句柄（`hdict_create` 那套）仍然保留，但**不再参与这 13 个字典算子的接口**。
+
+### OpenVINO 运行时是"第一次调用才加载"（delay load）
+
+`openvino.dll` 走 linker `/DELAYLOAD`：**HALCON 加载本扩展包时完全不碰 OpenVINO 的 DLL**，
+直到第一次执行 `OpenvinoLoadModel` / `semseg_load_model` 才真正 `LoadLibrary`。带来三个好处：
+
+- 只用 TensorRT（或完全不用推理）的现场**可以不装 OpenVINO**，整包照常加载；
+- OpenVINO 的 20 个 DLL（约 460 MB，含 CPU/GPU/NPU 插件、IR 前端、Debug 版）**统一放在
+  `bin/openvino/`**，不再平铺在 `bin/` 里；
+- 缺 DLL / 版本不符时报的是可读文本，**不会崩进程**（delay-load 失败抛的是 SEH 异常，
+  `catch(...)` 捕不到，已用 `__try/__except` 接住）：
+
+  | 现场情况 | 报错文本 |
+  |---|---|
+  | PATH 里没有 `openvino.dll` | `找不到 OpenVINO 运行时 openvino.dll——请把 OpenVINO 的 DLL 目录（本包为 <包目录>\bin\openvino）加进 PATH` |
+  | 有 DLL 但版本不符（缺符号） | `已加载的 openvino.dll 与本包编译时的版本不匹配（缺少导出符号）——请换成与本包一致的 OpenVINO 运行时` |
+
+**部署要求**：用 OpenVINO 算子的机器，把 `<包目录>\bin\openvino` 加进 `PATH`
+（该目录里同时放了 `tbb*.dll` / `hwloc*.dll` —— 插件在运行期按 PATH 找它们）。
+纯 TensorRT 部署则完全不需要这个目录。
+
+C/C++ 工程想提前自检可调 `yolo_openvino_check_runtime()` / `seg_openvino_check_runtime()`
+（成功时还能拿到版本串），两个 `*_load_model` 内部已自动调用。
 
 > **线程安全**：模型句柄内部只有一个 `ov::InferRequest`（`yolo::Model`），supply 层已给每个句柄内嵌 `std::mutex`——
 > 多线程**共用同一句柄**会被串行化（安全，但不会更快）；要并行就**每线程一个句柄**（各自 `OpenvinoLoadModel`）。
 > 字典（`hdict_core`）本身读写线程安全，但「先查后写」这类复合操作仍需调用方串行化。
+
+### semseg_load_model / semseg_predict（ResUNet34 语义分割）
+
+定义于同一 `def/Halcon_OpenVino.def`（文件开头），算法本体在 **`seg_core/`**（HALCON-free 静态库 `seg_core`，C++ `seg::Model` + 纯 C 字典接口 `seg_capi`，用法与 `yolo_core` 完全同构）。
+
+- **模型形态**：SoftMax 已烘焙进图的多类分割 IR（通道 0 = 背景，1..C-1 = 前景类），
+  输入 1×3×W×H FP32 NCHW，BGR→RGB、ImageNet mean/std 归一化（0-255 直送，对应 mmseg 训练配方）。
+- **Halo 滑窗**：`halo` / `stride` 在**加载时固化**（`semseg_load_model` 读 `'Halo'` / `'Stride'`，默认 64 / 模型输入宽），
+  推理期不可改。每窗只取中心去 Halo 有效区，重叠处概率累加平均。
+- **尺寸路径**（`seg::Model::predict` 内判定）：图两边都 ≤ 模型输入 → 不启用滑窗，
+  等于直送、小于四周补黑（原始域 0）后输出裁回原尺寸；大图按固化步长滑窗。
+- **类别 / 阈值对应**：`'类别名'[i]` ↔ `'阈值'[i]` ↔ label 图像素值 `'类号'[i] = i+1`，按下标一一对应。
+  默认阈值 0.6（可在 load 时给 `'阈值'` 广播/逐类覆盖）；推理前改 `'阈值'` 即时生效。
+- **输出**：只写 `'LabelImage'`（uint2，0=背景，像素值=类号，与原图同尺寸）。
+- **例程**：`examples/semseg_demo_fp32.hdev` / `examples/semseg_demo_int8.hdev`
+  （640×640 单窗路径，与 test_data GT mask 对拍 Dice，FP32/INT8 各一例）、
+  `examples/semseg_big.hdev`（4096×4096 滑窗路径，INT8）。
+- **模型产物**：由 `examples/resunet34/export_model.py` 从 MMSegmentation_young 的
+  mc3 checkpoint（`resunet34_512_mc3/best_mIoU_iter_8000.pth`）一键产出
+  （ONNX → FP32 IR → NNCF INT8，校准用 tr_data 真实缺陷中心 640 patch）。
+  类别：通道 0=背景、1=crack(隐裂)、2=chip(崩边)、3=notch(缺口)。
+  2026-11-16 实测：同图 Dice FP32=0.6142 / INT8=0.6132（Δ=0.001，与训练侧
+  "INT8 仅 −0.002" 一致）。
 
 > **例程与模型文件**：例程在 `examples/yolo/`，所需的 YOLO26-seg 模型（`best.xml` + `best.bin`）**不入库**
 > （权重 111 MB，超过 GitHub 单文件限制），按 `examples/yolo/README.md` 的说明自行放入该目录后再跑。
@@ -177,7 +235,7 @@ HALCON Extension Package -- 为 [MVTec HALCON](https://www.mvtec.com/products/ha
 | `'NMSThreshold'` | 实数 | 输入 | 去重阈值（默认 0.45）：窗口内 raw 用 IoU-NMS；**跨窗口用 IoS**（交集/较小框面积），能合掉被窗口边界切开的同一目标 |
 | `'Overlap'` | 实数 | 输入 | 滑窗重叠度（默认 0.2；步长 = 窗口尺寸 ×(1−重叠度)，640 窗口 → 512；取值 0~0.9） |
 | `'步长'` / `'步长X'` / `'步长Y'` | 整数 | 输入 | 显式滑窗步长（像素），设了就优先于 `'Overlap'` |
-| `'InputImage'` | 图像对象 | 输入 | 8 位灰度或 3 通道图（用 `hdict_set_object` 写） |
+| `'InputImage'` | 图像对象 | 输入 | 8 位灰度或 3 通道图（用 `set_dict_object` 写） |
 | `'NumDetections'` | 整数 | 输出 | 检测数量 |
 | `'ClassIDs'` / `'Confidences'` | 数组 | 输出 | 类别 ID / 置信度 |
 | `'ClassLabelImage'` | 图像对象 | 输出 | 与原图等大的 `uint2` 标签图：0=背景，像素值 = 类别 ID + 1（多实例同类别合并） |
@@ -188,17 +246,17 @@ HALCON Extension Package -- 为 [MVTec HALCON](https://www.mvtec.com/products/ha
 
 ### 关于字典里的对象载荷（重要）
 
-* **调用方写进去的对象**（`hdict_set_object (Image, HD, 'InputImage')` 之类）：载荷就是 HALCON 对象，
-  用 `hdict_get_object` 读回，**对象元组也支持**（一次拿到整个 Region 数组 / 图像元组）。
+* **调用方写进去的对象**（`set_dict_object (Image, Dict, 'InputImage')` 之类）：载荷就是 HALCON 对象，
+  用原生 `get_dict_object` 读回，**对象元组也支持**（一次拿到整个 Region 数组 / 图像元组）。
 * **算子内部产出的对象**（`'ClassLabelImage'` / `'BoundingBoxes'`）：这些键是在**本次算子调用的上下文**里建的，
   HALCON 在算子返回时会回收该上下文 —— Region 类对象会直接变成死键（再取报 `#4052 wrong object-ID`，
   图像因为像素数据是引用计数勉强能撑住）。所以约定：算子先把对象放进**模型句柄自带的原生 dict**
-  （`create_dict` + `set_dict_object`，字典归句柄所有、跨调用存活），HDict 里只存
+  （`create_dict` + `set_dict_object`，字典归句柄所有、跨调用存活），内部字典里只存
   `(原生 dict 句柄, 键名)` 这个引用（见 `include/Halcon_DictObject.h` 的 `HDictNativeObjectRef`）；
-  `hdict_get_object` 碰到这种载荷时，会在**调用方的上下文**里 `get_dict_object` 取回、逐个 `copy_obj`
-  交给输出参数，于是对象真正归调用方所有，后续随便用。
+  算子返回前边界桥（`HDictObj::NativeDict`）再把它 `get_dict_object` + `set_dict_object` 搬进**调用方的 dict**，
+  于是对象真正归调用方所有，后续随便用。
 * **`'InputImage'` 是纯输入键**：算子内部会把它**就地**归一化成 `cv::Mat` 载荷（`yolo_capi` 只认 `cv::Mat`），
-  推理之后不要再 `hdict_get_object` 去取它（会报类型不符）。
+  推理之后不要再 `get_dict_object` 去取它（会报类型不符）。
 
 ### OpenvinoLoadModel
 
@@ -235,21 +293,21 @@ YOLO26 实例分割（自动识别两种导出格式）：
 > 字典里这两个键会保留**上一次调用**的对象 —— 脚本一律先判 `NumDetections > 0` 再取它们。
 
 ```hdevelop
-hdict_create (HD)
-hdict_set_tuple (HD, '工程路径', './best.xml')
-hdict_set_tuple (HD, '使用设备', 'CPU')
-hdict_set_tuple (HD, 'ConfThreshold', 0.25)
-hdict_set_tuple (HD, 'MaskThreshold', 0.5)
-hdict_set_tuple (HD, 'NMSThreshold', 0.45)
-OpenvinoLoadModel (HD, MH)
+create_dict (Dict)
+set_dict_tuple (Dict, '工程路径', './best.xml')
+set_dict_tuple (Dict, '使用设备', 'CPU')
+set_dict_tuple (Dict, 'ConfThreshold', 0.25)
+set_dict_tuple (Dict, 'MaskThreshold', 0.5)
+set_dict_tuple (Dict, 'NMSThreshold', 0.45)
+OpenvinoLoadModel (Dict, MH)
 read_image (Image, 'part.png')
-hdict_set_object (Image, HD, 'InputImage')
-yolo_seg_detect (MH, HD)
-hdict_get_tuple (HD, 'NumDetections', NumDetections)
-hdict_get_tuple (HD, 'ClassIDs', ClassIDs)
-hdict_get_tuple (HD, 'Confidences', Confidences)
-hdict_get_object (LabelImage, HD, 'ClassLabelImage')
-hdict_get_object (Boxes, HD, 'BoundingBoxes')
+set_dict_object (Image, Dict, 'InputImage')
+yolo_seg_detect (MH, Dict)
+get_dict_tuple (Dict, 'NumDetections', NumDetections)
+get_dict_tuple (Dict, 'ClassIDs', ClassIDs)
+get_dict_tuple (Dict, 'Confidences', Confidences)
+get_dict_object (LabelImage, Dict, 'ClassLabelImage')
+get_dict_object (Boxes, Dict, 'BoundingBoxes')
 ```
 
 ### 脱离 HALCON 使用（`yolo_core` / `yolo_capi`）
@@ -317,6 +375,100 @@ wheel 只含 `.pyd` + Python 代码，**不含** OpenCV / OpenVINO 的 DLL：运
 
 
 
+## TensorRT 扩展算子（ResUNet34 语义分割）
+
+定义于 `def/Halcon_TensorRT.def`，实现于 `source/Halcon_TensorRT.cpp`，算法本体在 **`seg_core/`**
+（`seg::TrtModel`，纯 C 字典接口 `seg_capi` 的 `seg_trt_*`）。
+
+- HALCON 版本：24.11
+- 依赖：TensorRT（编译期要头文件 + `nvinfer*.lib` / `nvonnxparser*.lib`，CUDA 头 `cuda_runtime_api.h`）、OpenCV 4.x
+- 句柄 TAG：`TensorRT` = `0xC0FFEF00`（见下文「句柄 TAG 分配表」）
+- 输入是 **ONNX**（不必先转 OpenVINO IR），`'工程路径'` 直接给 `.onnx`
+- `'使用设备'` **只能是 GPU**（`'GPU'` / `'GPU:0'` / `'CUDA:1'` / `'0'`）；写 `'CPU'` / `'NPU'` 会立刻报错，
+  不会静默退回 CPU 推理
+- **推理策略与 OpenVINO 后端完全一致**：`seg::predict_with` 是同一份实现（小图补黑直送 / 大图按 Halo 滑窗、
+  重叠处概率累加平均、argmax + 逐类阈值），两个后端只在"单窗口前向"上不同
+  （`preprocess_chw` 也是同一份：BGR→RGB、(x-mean)/std）
+
+### engine 编译与缓存（与显卡型号绑定）
+
+TensorRT 的序列化 engine 与 **显卡计算能力（compute capability）+ TensorRT 版本 + 精度 + 输入尺寸**绑定，
+所以 ONNX 不能直接跑，必须先编译：
+
+1. 第一次 `semseg_trt_load_model` → `buildSerializedNetwork` 编译（几秒到几十秒）→ 反序列化真跑一遍验证
+2. 编译成功后把 engine 存到 **ONNX 同目录**，文件名带全部指纹：
+   `<onnx 主名>.<内容指纹>_<W>x<H>_sm<CC>_<精度>_trt<主>.<次>.<修订>.engine`
+   - 内容指纹 = ONNX 全文件 FNV-1a 64 的低 48 位 ⇒ **换模型 / 改模型即换名**，不会误用旧 engine
+   - `sm<CC>` = 显卡计算能力（4060 = `sm89`）、`trt<ver>` = 编译它的 TensorRT 版本
+3. 再次加载：按"主名 + 指纹 + 显卡 + 精度 + TRT 版本"扫 ONNX 同目录，命中就直接读文件反序列化
+   （`'引擎新建'` = 0）；反序列化失败（换显卡 / 换 TensorRT / 文件损坏）→ **自动重新编译并覆盖缓存**
+4. 写盘走"临时文件 + rename"，编译中途崩溃不会留下半截 engine；目录只读时**不算失败**
+   （本次照常可用，下次再编）
+
+### semseg_trt_load_model(::HDict : Handle)
+
+读 `'工程路径'`（`.onnx`，必填）、`'使用设备'`（必填）、`'Halo'` / `'Stride'` / `'阈值'`（与 OpenVINO 版同义），
+另有：
+
+| 键 | 类型 | 方向 | 说明 |
+|---|---|---|---|
+| `'精度'` | 字符串 | 输入 | `'FP32'`（默认）/ `'FP16'` / `'INT8'`。FP16/INT8 走 builder flag，只在 **TensorRT 10 及以前**可用；TensorRT 11 起没有这两个 flag（精度由网络张量类型决定），传非 FP32 会明确报错 |
+| `'引擎路径'` | 字符串 | 输入 | 显式指定 engine 文件（默认自动放在 ONNX 同目录）；给固定路径时**不再自动命名/校验指纹**，由调用方自己保证匹配 |
+| `'重建'` | 整数 | 输入 | 1 = 忽略已有 engine 强制重新编译（换驱动 / 想重调 tactic 时用） |
+| `'工作空间'` | 整数 | 输入 | builder 的 workspace 上限（MB，默认 1024） |
+| `'宽'` / `'高'` | 整数 | 输入 | **动态尺寸的 ONNX 必填**（同时作为编译期优化尺寸 min=opt=max）；静态模型不用给，给了也不覆盖 ONNX 里的尺寸 |
+| `'引擎文件'` | 字符串 | 输出 | 本次实际使用的 engine 全路径（现场确认走缓存还是重编） |
+| `'引擎新建'` | 整数 | 输出 | 1 = 本次新编译，0 = 命中已有 engine |
+
+写回的其余键与 `semseg_load_model` 相同：`'宽'` / `'高'` / `'类别数'` / `'类别名'` / `'类号'` / `'阈值'`。
+`Halo` / `Stride` / 默认阈值加载后固化进句柄。
+
+### semseg_trt_predict(::Handle, ::HDict :)
+
+读 `'InputImage'`（byte 灰度或 3 通道）、`'阈值'`（选填，单值广播 / tuple 逐类覆盖），
+写 `'LabelImage'`（uint2，0=背景，像素值=类号，与原图同尺寸）。判定规则与 `semseg_predict` 相同。
+同一句柄内只有一个 `IExecutionContext`，supply 层已加句柄级互斥（共用同一句柄会串行化，要并行就每线程一个句柄）。
+
+### 构建（可选，默认自动探测）
+
+```powershell
+cmake -B build -S . -DTENSORRT_ROOT=C:/TensorRT-10.9 -DTENSORRT_CUDA_INCLUDE_DIR="C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.9/include"
+```
+
+- 没找到 TensorRT / CUDA 头时自动按 `SEG_WITH_TENSORRT=OFF` 构建：算子仍在，调用时报
+  "本包构建时未启用 TensorRT 支持"，**其余算子不受影响**
+- TensorRT 的 DLL 走 linker `/DELAYLOAD`（`nvinfer_*.dll` / `nvonnxparser_*.dll`）+ `delayimp.lib`：
+  **进程加载本扩展包时完全不碰 TensorRT 的 DLL**，直到第一次调用 `semseg_trt_*` 才真正去加载。
+  所以**没装 TensorRT 的机器能正常加载整包、其它算子照常工作**，只有这两个算子报错。
+- 失败诊断（`seg_trt.cpp` 里用 `__try/__except` 接住 delay-load 的 SEH 异常：
+  码字 `0xC06D0000 | Win32 错误码`，126 = 缺 DLL、127 = 缺导出符号）：
+
+  | 现场情况 | 报错文本 |
+  |---|---|
+  | PATH 里没有 `nvinfer_*.dll` | `找不到 TensorRT 运行时 nvinfer_*.dll（本包按 TensorRT 11.5.0 编译）——请把该版本 TensorRT 的 bin 目录加进 PATH` |
+  | 有 DLL 但版本不对（缺符号） | `PATH 里的 nvinfer_*.dll 与 TensorRT 11.5.0 不匹配（缺少导出符号）——现场可能装的是别的 TensorRT 版本` |
+  | 只装了 `nvinfer`、缺 `nvonnxparser` | `找不到 TensorRT 的 ONNX 解析器 nvonnxparser_*.dll…` |
+
+  这些情况都**不会崩进程**（不加这层保护时，delay-load 失败抛的是 SEH 异常，`catch(...)` 捕不到，会直接把 HDevelop 打挂）。
+  大版本不一致（如运行时是 10.x）也会明确报错：TensorRT 的 ABI 不跨大版本兼容，混跑只会得到错误结果。
+- CUDA 运行时（`cudaMalloc` / `cudaMemcpy` / `cudaDeviceGetAttribute`）在 `seg_trt.cpp` 里用
+  `LoadLibrary` + `GetProcAddress` 取（候选 `cudart64_13/12/11/10.dll`），**构建期不链 `cudart.lib`**
+- 运行期把 TensorRT 的 `bin` 目录加进 `PATH`（`nvinfer_*.dll`、`nvonnxparser_*.dll`、`nvtX` /
+  `nvinfer_builder_resource_*.dll`、`cudart64_*.dll` 都在那里）。
+  **本包构建时已把它们集中拷到 `<包目录>\bin\tensorrt\`**（见「部署与使用 → bin/tensorrt/」），
+  部署时把这个目录加进 `PATH` 即可，不需要另装 TensorRT 运行时目录（`TENSORRT_ROOT` 只用于构建期）。
+
+### 实测（2026-11-20）
+
+- 环境：RTX 4060 Laptop（sm89）+ TensorRT 11.5.0 + `examples/resunet34/best..onnx`（1×3×544×544，4 通道 softmax）
+- engine：`best..<指纹>_544x544_sm89_FP32_trt11.5.0.engine`，首次加载编译成功并落盘；第二次加载 `'引擎新建'`=0
+- 数值对拍（onnxruntime CPU 作为参考，同一份预处理输入）：
+  `max|Δprobs| = 0.0027`、`mean|Δ| = 3.8e-5`、`argmax 一致率 = 99.99%`（FP32 跨实现正常量级差异）
+- HALCON 侧：`examples/semseg_trt_demo.hdev` 通过（`hrun -v` / `-P` 无无效行），
+  engine 缓存命中后两次推理结果逐像素相同
+
+
+
 ## OpenCV & Exiv2 扩展算子
 
 本扩展包中所有 OpenCV 相关算子（定义于 `def/Halcon_OpenCV.def`，实现于 `source/Halcon_OpenCV.cpp`）。
@@ -327,7 +479,7 @@ wheel 只含 `.pyd` + Python 代码，**不含** OpenCV / OpenVINO 的 DLL：运
 ### 参数全开放约定
 
 - **图像/滤波/矩阵类**：以**控制参数**直接传递（如 `cv_blur` 的 `AnchorX, AnchorY, BorderType`，`cv_mat_mul` 的 `Alpha, Beta, Flags`），按位置传满全部参数。
-- **特征检测/匹配/变换估计类**（`cv_orb_detect`、`cv_sift_detect`、`cv_akaze_detect`、`cv_bf_knn_match`、`cv_estimate_affine_partial2d`、`cv_estimate_rigid_2d`）与 `remap`：参数通过 **HDict 键**传入（句柄用 `hdict_create` 创建，`hdict_set_tuple` 写设置项、`hdict_set_object` 传图像/描述子，未设键取默认）；结果写回同一 HDict，用 `hdict_get_tuple` / `hdict_get_object` 读回。键名见各算子小节。
+- **特征检测/匹配/变换估计类**（`cv_orb_detect`、`cv_sift_detect`、`cv_akaze_detect`、`cv_bf_knn_match`、`cv_estimate_affine_partial2d`、`cv_estimate_rigid_2d`）与 `remap`：参数通过 **dict 键**传入（字典是 **HALCON 原生 dict**，`create_dict` 建；`set_dict_tuple` 写设置项、`set_dict_object` 传图像/描述子，未设键取默认）；结果写回同一 dict，用 `get_dict_tuple` / `get_dict_object` 读回。键名见各算子小节。接口与 halconLite 扩展包的同名算子完全一致。
 - **枚举/宏参数**：均可**字符串或整数**两种写法——如 `cv_blur` 的 `BorderType` 传 'border_default' 或 `4`、`cv_threshold` 的 `Type` 传 'binary|otsu'（"|" 组合）、`cv_morphology_ex` 的 `Op/Shape` 传 'open'/'ellipse'。字符串不区分大小写，内部映射为 OpenCV 常量；旧脚本的整数写法完全兼容。
 - **`BorderType` 的字符串取值**（`cv_blur` / `cv_filter2d` / `cv_sep_filter2d` / `cv_sobel`，大小写不敏感，`border_` 前缀可省）：'constant'=0、'replicate'=1、'reflect'=2、'wrap'=3、'reflect101'=4、'default'=4、'transparent'=5、'isolated'=16；这些整数也可直接传。
 
@@ -368,6 +520,39 @@ cv_blur(Image : ImageOut : Kwidth, Kheight, AnchorX, AnchorY, BorderType)
 | 30001 | 滤波核宽/高非法（非 ≥1 的奇数） |
 | 30002 | 输入图像类型不支持 |
 | 30003 | OpenCV 执行异常 |
+
+---
+
+#### cv_resize
+
+缩放图像，1:1 对应 `cv::resize(src, dst, dsize, fx, fy, interpolation)`。
+
+```
+cv_resize(Image : ImageOut : Width, Height, Fx, Fy, Interpolation)
+```
+
+| 参数 | 类型 | 方向 | 说明 |
+|---|---|---|---|
+| Image | 图像 | 输入 | 单通道 `byte` / `uint2` / `real` |
+| ImageOut | 图像 | 输出 | 与输入同类型，尺寸由 Width/Height 或 Fx/Fy 决定 |
+| Width | 整数 | 输入 | 输出宽度；与 Height 同时 >0 时作为 dsize，默认 0 |
+| Height | 整数 | 输入 | 输出高度；与 Width 同时 >0 时作为 dsize，默认 0 |
+| Fx | 实数 | 输入 | 水平缩放比例；Width/Height 均为 0 时生效，默认 0 |
+| Fy | 实数 | 输入 | 垂直缩放比例；Width/Height 均为 0 时生效，默认 0 |
+| Interpolation | 字符串/整数 | 输入 | `nearest`(0)/`linear`(1)/`area`(2)/`cubic`(3)/`lanczos4`(4)，大小写不敏感，也可直接传 OpenCV 整数常量，默认 1 |
+
+> OpenCV 语义：Width/Height（dsize）与 Fx/Fy 二选一——dsize 两者都 >0 时优先，否则按 Fx/Fy 比例缩放；两者都为 0 报错。缩小建议 `area`，放大建议 `cubic`/`lanczos4`。
+
+错误码：
+
+| 错误码 | 含义 |
+|---|---|
+| 30001 | dsize 与 fx/fy 全 0，或比例 ≤0 / 计算出的输出尺寸 ≤0 |
+| 30002 | Interpolation 枚举字符串非法 |
+| 30003 | 输入图像类型不支持 |
+| 30004 | OpenCV 执行异常 |
+
+例程：`examples/cv_resize.hdev`（dsize 模式、fx/fy + area 缩小均值对照、nearest 整数枚举放大、uint2/real + cubic/lanczos4）
 
 ---
 
@@ -755,13 +940,13 @@ cv_reshape(Image : ImageOut : Rows)
 
 #### remap
 
-图像重映射，对应 `cv::remap`（HDict 接口）。
+图像重映射，对应 `cv::remap`（dict 接口）。
 
 ```
 remap(:: hv_DictHandle)
 ```
 
-HDict 句柄 `hv_DictHandle`（`hdict_create` 创建）键：
+HALCON 原生 dict 句柄 `hv_DictHandle`（`create_dict` 创建）键：
 
 | 键 | 类型 | 方向 | 说明 |
 |---|---|---|---|
@@ -807,6 +992,155 @@ cv_measure_pos(Image : : Column, Row, Phi, Length1, Length2, Sigma, Threshold, T
 
 > **注意**：本实现对暗→亮（上升沿）边缘输出**负振幅**，亮→暗输出正振幅——即 `Transition=1` 实际选中亮→暗边缘，`-1` 选中暗→亮（保持与原实现兼容，暂未更改）。
 
+#### cv_circle_measure_pos
+
+圆周边缘测量：把整圆或一段圆弧均分为 `NumPoints` 个采样点，以每个采样点为测量矩形中心、该点圆周角为主轴方向（径向朝外）调用一维边缘测量；某个采样点命中多条边缘时只保留**离圆心最远**的那条。算法本体在 cv_flow 库 `cvflow::circle_measure_pos`（`cv_flow/src/measure.cpp`）。
+
+```
+cv_circle_measure_pos(Image : : CenterRow, CenterColumn, Radius, NumPoints, AngleStart, AngleExtent, Length1, Length2, Sigma, Threshold, Transition : Row, Column, Amplitude, Angle)
+```
+
+| 参数 | 类型 | 方向 | 说明 |
+|---|---|---|---|
+| Image | 图像 | 输入 | 单通道 `byte` / `uint2` / `real`（内部转 byte） |
+| CenterRow | 实数 | 输入 | 圆心行坐标 y |
+| CenterColumn | 实数 | 输入 | 圆心列坐标 x |
+| Radius | 实数 | 输入 | 圆周半径（>0） |
+| NumPoints | 整数 | 输入 | 均分点数（>0，整圆时首尾不重复） |
+| AngleStart | 实数 | 输入 | 起始圆周角（弧度，x 轴正向为 0，逆时针为正） |
+| AngleExtent | 实数 | 输入 | 张角（弧度，2π 为整圆，可为负表示顺时针） |
+| Length1 | 实数 | 输入 | 径向半长（≥1，透传一维边缘测量） |
+| Length2 | 实数 | 输入 | 切向半宽 |
+| Sigma | 实数 | 输入 | 高斯平滑标准差（>0） |
+| Threshold | 实数 | 输入 | 振幅阈值 |
+| Transition | 整数 | 输入 | 0=全部，1=亮→暗（振幅为正），-1=暗→亮（振幅为负） |
+| Row | 实数元组 | 输出 | 边缘行坐标（按圆周角递增） |
+| Column | 实数元组 | 输出 | 边缘列坐标 |
+| Amplitude | 实数元组 | 输出 | 所选边缘的振幅（带符号） |
+| Angle | 实数元组 | 输出 | 该采样点的圆周角（弧度） |
+
+采样点角度：`theta_i = AngleStart + i * AngleExtent / NumPoints`，`i = 0 .. NumPoints-1`。
+
+错误码：
+
+| 错误码 | 含义 |
+|---|---|
+| 30001 | 参数非法（`Radius<=0` / `NumPoints<1` / `AngleExtent==0` / `Sigma<=0` / `Length1<1`）或输入图像类型不支持 |
+
+> **注意**：某采样点未测到边缘时直接跳过，因此四个输出元组等长但**可能短于** `NumPoints`（配合 `Angle` 可回溯缺的是哪一段）。
+> **注意**：`Length1` 是径向半长；`Length1 >= Radius` 时测量矩形会越过圆心，可能把对侧边缘当成"最远"结果。
+
+#### cv_circle_fit
+
+圆周拟合：`RANSAC（核心去噪）→ 3σ 准则（可选精化）→ 几何最小二乘（最终精化）`，残差统一用**真实径向距离** `|‖p−c‖ − r|` 而非代数距离。典型用法是把 `cv_circle_measure_pos` 输出的 `Row`/`Column` 直接喂进来求圆心与半径。算法本体在 cv_flow 库 `cvflow::circle_fit`（`cv_flow/src/fit.cpp`，线性代数走 OpenCV 的 `cv::solve`，随机采样用 `cv::RNG`）。
+
+```
+cv_circle_fit( : : Row, Column, RansacThresh, MaxIters, Confidence, MinInliers, SigmaMult, MaxSigmaIters, RefineLS, MaxLSIters, LSTol, Seed : CenterRow, CenterColumn, Radius, InlierCount, Rms)
+```
+
+| 参数 | 类型 | 方向 | 说明 |
+|---|---|---|---|
+| Row | 实数元组 | 输入 | 采样点行坐标 |
+| Column | 实数元组 | 输入 | 采样点列坐标（长度须与 `Row` 相同，且 ≥3） |
+| RansacThresh | 实数 | 输入 | 内点阈值（径向距离，像素，>0） |
+| MaxIters | 整数 | 输入 | RANSAC 最大迭代次数（≥1） |
+| Confidence | 实数 | 输入 | 自适应提前退出的置信度，须在 (0,1) 开区间内 |
+| MinInliers | 整数 | 输入 | 成功所需内点数下限（≥3） |
+| SigmaMult | 实数 | 输入 | 3σ 剔除倍数，≤0 表示关闭该步 |
+| MaxSigmaIters | 整数 | 输入 | 3σ 迭代轮数上限 |
+| RefineLS | 整数 | 输入 | 1=做最终几何最小二乘，0=不做 |
+| MaxLSIters | 整数 | 输入 | 几何最小二乘 Gauss-Newton 迭代上限 |
+| LSTol | 实数 | 输入 | 参数增量收敛阈值 |
+| Seed | 整数 | 输入 | 随机种子，0 表示按时间取（结果不可复现） |
+| CenterRow | 实数 | 输出 | 拟合圆心行坐标 |
+| CenterColumn | 实数 | 输出 | 拟合圆心列坐标 |
+| Radius | 实数 | 输出 | 拟合圆半径 |
+| InlierCount | 整数 | 输出 | 参与最终拟合的内点数 |
+| Rms | 实数 | 输出 | 内点径向残差的均方根 |
+
+错误码：
+
+| 错误码 | 含义 |
+|---|---|
+| 30001 | 参数非法（`Row`/`Column` 长度不一致或 <3；`RansacThresh<=0`；`MaxIters<1`；`Confidence` 不在 (0,1)；`MinInliers<3`） |
+| 30002 | RANSAC 未找到足够内点（放宽 `RansacThresh` 或降低 `MinInliers`） |
+
+> 例程：`examples/opencv/cv_circle_measure_fit.hdev`（合成半径 100 的圆盘，圆周测量 36 点后拟合并校验圆心/半径/内点数）。
+
+#### cv_plane_fit
+
+三维平面鲁棒拟合：`(x,y) 中心化 → RANSAC 粗筛（自适应迭代）→ 内点竖直残差最小二乘精拟合（RefineRounds+1 轮重收集）`，拟合显式高度场平面 `z = a*x + b*y + c`，对少量离群点鲁棒。算法本体在 cv_flow 库 `cvflow::plane_fit`（`cv_flow/src/fit.cpp`，3×3 求解走 Eigen `partialPivLu`、精拟合走 `ColPivHouseholderQR`，随机采样用 `cv::RNG`）。
+
+**局限**：无法表示竖直平面（数据若实为竖直平面会返回病态解，|a|、|b| 极大）；调用方应校验 `a*a+b*b` 足够小（如 <1e6）且内点过半。
+
+```
+cv_plane_fit( : : X, Y, Z, DistThresh, MaxIters, Confidence, GeometricDist, RefineRounds, Seed : A, B, C, InlierCount, Inliers)
+```
+
+| 参数 | 类型 | 方向 | 说明 |
+|---|---|---|---|
+| X | 实数元组 | 输入 | 三维点 x 坐标 |
+| Y | 实数元组 | 输入 | 三维点 y 坐标（长度须与 `X`、`Z` 相同，且 ≥3） |
+| Z | 实数元组 | 输入 | 三维点 z 坐标 |
+| DistThresh | 实数 | 输入 | 内点阈值（与 `Z` 同单位，>0；建议 ≈3σ 或 3×1.4826×MAD） |
+| MaxIters | 整数 | 输入 | RANSAC 最大迭代次数（≥1） |
+| Confidence | 实数 | 输入 | 自适应提前退出的置信度，须在 (0,1) 开区间内 |
+| GeometricDist | 整数 | 输入 | 内点距离定义：0=竖直残差（默认，推荐高度场），1=垂直距离 `d=\|r\|/sqrt(1+a²+b²)` |
+| RefineRounds | 整数 | 输入 | 精拟合额外轮数（总次数 = 本值+1，≥0） |
+| Seed | 整数 | 输入 | RANSAC 随机种子（固定值保证可复现，默认 2654435769） |
+| A | 实数 | 输出 | 平面系数 a |
+| B | 实数 | 输出 | 平面系数 b |
+| C | 实数 | 输出 | 平面系数 c |
+| InlierCount | 整数 | 输出 | 最终内点数 |
+| Inliers | 整数元组 | 输出 | 最终内点索引（0 基，对应 `X`/`Y`/`Z` 的元素位置） |
+
+错误码：
+
+| 错误码 | 含义 |
+|---|---|
+| 30001 | 参数非法（`X`/`Y`/`Z` 长度不一致或 <3；`DistThresh<=0`；`MaxIters<1`；`Confidence` 不在 (0,1)；`RefineRounds<0`） |
+| 30002 | 数据退化 / 无有效平面（`(x,y)` 投影全部共线，或放宽 `DistThresh`） |
+
+> 例程：`examples/cv_plane_fit_demo.hdev`（合成 1000 个带噪声的高度场点 + 100 个飞点，拟合并校验系数/内点数/索引，再验证共线输入报错）。
+
+#### cv_plane_fit_multi
+
+顺序多平面提取（sequential RANSAC，算法本体在 cv_flow 库 `cvflow::plane_fit_multi`）：反复执行 `plane_fit` → 剔除其内点 → 在剩余点上再拟合，直到内点占比低于 `MinInlierFrac` 或达到 `MaxPlanes`。数据中含多个平面结构（台阶/多表面）时，避免次结构被当成离群点丢弃——每个结构各自得到一个平面。
+
+**局限**：若一个平面能"穿过"多个密集小簇（簇尺寸 × 台阶高 / 簇间距 < `DistThresh`），单次拟合会把多簇吞成一个假象平面（内点数甚至多于真平面），本算子无法区分——这是 max-consensus RANSAC 的固有歧义。此时应按 XY 位置先分簇（如 kmeans）再分别调用 `cv_plane_fit`。
+
+```
+cv_plane_fit_multi( : : X, Y, Z, DistThresh, MaxIters, Confidence, GeometricDist, RefineRounds, Seed, MaxPlanes, MinInlierFrac : A, B, C, InlierCount, NumPlanes)
+```
+
+| 参数 | 类型 | 方向 | 说明 |
+|---|---|---|---|
+| X | 实数元组 | 输入 | 三维点 x 坐标（长度须与 `Y`、`Z` 相同，且 ≥3） |
+| Y | 实数元组 | 输入 | 三维点 y 坐标 |
+| Z | 实数元组 | 输入 | 三维点 z 坐标 |
+| DistThresh | 实数 | 输入 | 内点阈值（与 `Z` 同单位，>0） |
+| MaxIters | 整数 | 输入 | RANSAC 最大迭代次数（≥1） |
+| Confidence | 实数 | 输入 | 自适应提前退出的置信度，须在 (0,1) 开区间内 |
+| GeometricDist | 整数 | 输入 | 0=竖直残差，1=垂直距离 |
+| RefineRounds | 整数 | 输入 | 精拟合额外轮数（总次数 = 本值+1，≥0） |
+| Seed | 整数 | 输入 | RANSAC 随机种子（默认 2654435769） |
+| MaxPlanes | 整数 | 输入 | 最多提取平面数（≥1，默认 3） |
+| MinInlierFrac | 实数 | 输入 | 内点占比下限（占原始总点数，(0,1]，默认 0.05）；某轮内点占比低于此值即停止 |
+| A | 实数元组 | 输出 | 各平面系数 a（第 i 个平面为 `A[i]`） |
+| B | 实数元组 | 输出 | 各平面系数 b |
+| C | 实数元组 | 输出 | 各平面系数 c |
+| InlierCount | 整数元组 | 输出 | 各平面最终内点数 |
+| NumPlanes | 整数 | 输出 | 实际提取的平面数（1 至 `MaxPlanes`） |
+
+错误码：
+
+| 错误码 | 含义 |
+|---|---|
+| 30001 | 参数非法（长度不一致或 <3；`DistThresh<=0`；`MaxIters<1`；`Confidence` 不在 (0,1)；`RefineRounds<0`；`MaxPlanes<1`；`MinInlierFrac` 不在 (0,1]） |
+| 30002 | 数据退化 / 未找到任何平面 |
+
+> 例程：`examples/cv_plane_fit_multi_demo.hdev`（合成三块 20×20、z 台阶 0/1/2 的平面 patch，提取 3 个平面并校验斜率/截距差/内点数）。
+
 ---
 
 ### 多帧统计类
@@ -838,7 +1172,7 @@ cv_multi_frame_median(Images : ImageMedian : :)
 
 ### 特征检测与匹配类
 
-以下六个算子均使用 HDict 接口：参数 `DictHandle` 是 `hdict_create` 创建的 HDict 句柄。
+以下六个算子均使用 dict 接口：参数 `DictHandle` 是 **HALCON 原生 dict**（`create_dict` 创建，与 halconLite 扩展包一致）。
 
 > 例程：`examples/opencv/cv_feature_match_affine.hdev` —— ORB / AKAZE / SIFT **三种方式各一条流程**（`examples/69.tif` 作模板、`examples/95.tif` 作目标），每条流程三步：`feature_create` **制作模板**（`cv_*_detect` 检测模板图）→ `feature_find` **匹配**（目标图 `cv_*_detect` → `cv_bf_knn_match` knnMatch+Lowe 比值 → `cv_estimate_affine_partial2d` RANSAC 部分仿射）→ `cv_affine_trans_image` **变换对齐**；返回的 `HomMat2D`（目标图→模板图）可直接用于 `cv_affine_trans_image` / 原生 `affine_trans_image`（HALCON hom_mat2d 的 (Row, Col) 口径）。
 
@@ -1344,8 +1678,13 @@ cv_morphology_ex(Image : ImageOut : Op, Shape, Kwidth, Kheight, Iterations :)
 | cv_mat_mul | ❌ | ✅ | ❌ | ❌ |
 | ROI 算术 | ❌ | ✅ | ❌ | ❌ |
 | cv_reshape | ✅ | ✅ | ✅ | ❌ |
+| cv_resize | ✅ | ✅ | ✅ | ❌ |
 | remap | ❌ | ✅ | ❌ | ❌ |
 | cv_measure_pos | ✅ | ✅ | ✅ | ❌ |
+| cv_circle_measure_pos | ✅ | ✅ | ✅ | ❌ |
+| cv_circle_fit | — | — | — | —（纯数值输入，仅支持 tuple） |
+| cv_plane_fit | — | — | — | —（纯数值输入，仅支持 tuple） |
+| cv_plane_fit_multi | — | — | — | —（纯数值输入，仅支持 tuple） |
 | cv_orb_detect | ✅ | ❌ | ❌ | ❌ |
 | cv_akaze_detect | ✅ | ❌ | ❌ | ❌ |
 | cv_sift_detect | ✅ | ❌ | ❌ | ❌ |
@@ -1379,6 +1718,12 @@ cv_morphology_ex(Image : ImageOut : Op, Shape, Kwidth, Kheight, Iterations :)
 
 > 例程：`examples/hdict_demo.hdev`（`hrun -P` 通过；含与原生 `create_dict` / `set_dict_tuple` 的对拍）
 > 句柄 TAG：`HDict` = `0xC0FFEEE0`、`HParam` = `0xC0FFEEF0`（见「句柄 TAG 分配表」）
+
+> **`hdict_*` 与原生 dict 的分工**：这 11 个 `hdict_*` 算子（以及 `HParam` 系列）是**独立的字典容器算子**，
+> 句柄类型是本包的 `HDict`（TAG `0xC0FFEEE0`）。**收字典参数的 13 个算子**（`remap`、6 个特征/变换估计、
+> `OpenvinoLoadModel` / `yolo_seg_detect` / `semseg_*` / `semseg_trt_*`）用的是 **HALCON 原生 dict**
+> （`create_dict` 那一套，与 halconLite 扩展包接口一致），**不接受** `hdict_create` 建出来的句柄 ——
+> 两者不要混用。
 
 ### hdict_create
 ```
@@ -2500,12 +2845,47 @@ HALCON 要求扩展包目录**同时包含**以下子目录（缺一不可，否
 ```
 PackageDir/                  # HALCONEXTENSIONS 指向这里（部署态自取目录名）
 ├── bin/                     # 全部 .dll（含 vcpkg 运行库）
+│   ├── openvino/            # OpenVINO 运行时（约 173 MB，见下方说明）
+│   └── tensorrt/            # TensorRT 运行时（约 650 MB，见下方说明）
 ├── help/                    # operators_en_US.* 算子签名数据库（调用校验依赖，见常见问题 3）
 └── doc/html/                # 算子帮助页（HDevelop 按 F1 查看，可选但强烈建议）
 ```
 
 **开发态**：直接指向本仓库根目录即可（仓库自带 bin/ + help/ + doc/html/）。
 **部署态**：把 `bin/`、`help/`、`doc/` 三个目录原样拷贝到目标机器同一文件夹。
+
+#### `bin/openvino/` 子目录（OpenVINO 运行时）
+
+OpenVINO 的 20 个 DLL（`openvino.dll` + CPU/GPU/NPU 插件 + IR 前端 + `tbb`/`hwloc` + Debug 版，
+合计约 460 MB）集中放在 `bin/openvino/`，不铺在 `bin/` 里。原因与要求：
+
+- `openvino.dll` 是 **delay load**：HALCON 加载本扩展包时完全不碰它，第一次执行
+  `OpenvinoLoadModel` / `semseg_load_model` 才按 `PATH` 去找
+- 用到 OpenVINO 算子的机器：**把 `<PackageDir>\bin\openvino` 加进 `PATH`**
+  （插件与 `tbb`/`hwloc` 也在该目录，缺了会报"没有可用设备"）
+- **只用 TensorRT 的机器不需要这个目录**，甚至可以不部署它
+- 构建时由 `cmake/copy_openvino_plugins.cmake` 自动往这里拷（只拷当前配置对应的那套：
+  Release 不拷 `*d.dll`）
+- 若想放回 `bin/` 根（老部署方式），把里面的 DLL 拷出来即可，两种都支持
+
+#### `bin/tensorrt/` 子目录（TensorRT 运行时）
+
+与 `bin/openvino/` 对称，TensorRT 的运行期 DLL 也集中在一个子目录（本机实测 4 个 / 约 650 MB）：
+
+```
+nvinfer_11.dll                          ~394 MB   引擎本体
+nvinfer_builder_resource_sm89_11.dll    ~255 MB   engine 编译期资源（按显卡 SM）
+nvonnxparser_11.dll                     ~2 MB     ONNX 解析器
+cudart64_12.dll                         ~1 MB     CUDA 运行时（本包用 LoadLibrary 取，不静态链接）
+```
+
+- `nvinfer_*.dll` / `nvonnxparser_*.dll` 是 **delay load**：不用 TensorRT 算子时完全不加载
+- 用到 TensorRT 的机器：**把 `<PackageDir>\bin\tensorrt` 加进 `PATH`**
+- 构建时由 `cmake/copy_tensorrt_runtime.cmake` 自动从 `TENSORRT_ROOT` 的 `bin/`（或 `lib/`）
+  拷过来，并且**只拷本机显卡对应的 builder resource**（`nvidia-smi --query-gpu=compute_cap`
+  → `SM=89` 就只拷 `_sm89_` 与 `_ptx_`；查不到则全拷，各代 SM 合计上 GB）
+  想指定别的 SM：`cmake ... -DTENSORRT_ROOT=... && nvidia-smi` 检测失败时可手动改脚本
+- **只用 OpenVINO 的机器不需要这个目录**，反之亦然：两个运行时互不依赖
 
 ### 3. 设置环境变量
 
@@ -2593,7 +2973,7 @@ hrun -v examples\cv_region.hdev      # 跑通即部署成功（退出码 0）
 | 0xC0FFEED0 | 拟合模型（FitModel，LM/Linear/Geom 三族两步式拟合共用） | 已占用（Halcon_Def.h） |
 | 0xC0FFEEE0 | 字典（HDict，HDict 库的 dict 句柄） | 已占用（Halcon_Def.h，2026-10-10） |
 | 0xC0FFEEF0 | json 参数树（HParam，hparams_core 的 LoadParam 树） | 已占用（Halcon_Def.h，2026-10-10） |
-| 0xC0FFEF00 | — | 空 |
+| 0xC0FFEF00 | TensorRT 推理模型句柄（`semseg_trt_*`，`source/Halcon_TensorRT.cpp`） | 已占用（2026-11-20） |
 
 ### 备用区段（全空，主区段用满后再启用）
 

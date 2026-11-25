@@ -141,6 +141,7 @@ set(EXT_SOURCES
   source/Halcon_Dict.cpp
   source/Halcon_ParmUI.cpp
   source/Halcon_OpenVino.cpp
+  source/Halcon_TensorRT.cpp
 )
 
 #----------------------------------------------------------------------
@@ -181,6 +182,14 @@ add_subdirectory(HDict)
 add_subdirectory(yolo_core)
 
 #----------------------------------------------------------------------
+#  seg_core：ResUNet34 语义分割推理核心 + 字典式 C 接口
+#    静态库 seg_core（seg::Model，C++ API）+ seg_capi（seg_* C 接口，
+#    字典 = 本包的 hdict_core）；两者都 HALCON-free，可单独 install 复用。
+#    必须在 HDict 之后 add_subdirectory：seg_capi 要复用包内 hdict_core 目标。
+#----------------------------------------------------------------------
+add_subdirectory(seg_core)
+
+#----------------------------------------------------------------------
 #  Params：复刻 hdev 的 LoadParams（递归 JSON 参数解析，查不到就注册默认值）
 #  静态库 hparams_core（纯 nlohmann::json，header-only 依赖）
 #----------------------------------------------------------------------
@@ -215,6 +224,7 @@ HALCON_AddExtensionPackage(${ProjectName}
     def/Halcon_Dict.def
     def/Halcon_ParmUI.def
     def/Halcon_OpenVino.def
+    def/Halcon_TensorRT.def
   SOURCES
     ${EXT_SOURCES}
   CHAPTERS
@@ -241,6 +251,37 @@ message(STATUS "OpenCV ${OpenCV_VERSION} — ${OpenCV_DIR}")
 #==================================================================
 find_package(OpenVINO REQUIRED)
 message(STATUS "OpenVINO  → vcpkg  (openvino::runtime)  ${OpenVINO_DIR}")
+
+#==================================================================
+#  延迟加载（delay load）—— 进程加载扩展包时不碰推理运行时
+#
+#    OpenVINO：只有第一次调用 OpenVINO 算子（OpenvinoLoadModel / semseg_load_model …）
+#              才真正 LoadLibrary openvino.dll；插件/前端 DLL 由它在运行期按目录加载。
+#              ⇒ 只用 TensorRT 或完全不用推理的现场，可以不装 OpenVINO。
+#    TensorRT：（若启用）同理，只有 semseg_trt_* 才加载 nvinfer_*.dll。
+#
+#    失败时的 SEH 异常由各库的 *_check_runtime() 用 __try/__except 接住，
+#    不会穿出 supply 层打挂 HDevelop（见 seg_trt.cpp / seg_capi.cpp / yolo_capi.cpp）。
+#==================================================================
+if(WIN32 AND MSVC)
+  # OpenVINO 的 /DELAYLOAD 也由 seg_core / yolo_core 以 INTERFACE 传播，这里显式再加
+  # 一次是冗余保险（同一 DLL 重复 /DELAYLOAD 无副作用）。
+  target_link_options(${ProjectName} PRIVATE "/DELAYLOAD:openvino.dll")
+  foreach(_trt_dll IN LISTS SEG_TENSORRT_DELAYLOAD_DLLS)
+    target_link_options(${ProjectName} PRIVATE "/DELAYLOAD:${_trt_dll}")
+  endforeach()
+  unset(_trt_dll)
+  target_link_libraries(${ProjectName} delayimp)
+endif()
+
+#==================================================================
+#  TensorRT（可选，seg_core 的 TensorRT 后端）：没找到 SDK 就不链接
+#==================================================================
+if(SEG_WITH_TENSORRT AND SEG_TENSORRT_LINK_LIBS)
+  message(STATUS "TensorRT  → ${SEG_TENSORRT_LINK_LIBS}")
+else()
+  message(STATUS "TensorRT  → 未启用（semseg_trt_* 算子会报'未启用 TensorRT 支持'）")
+endif()
 
 #==================================================================
 #  exiv2 (from Halcon_YouloBe migration)
@@ -335,6 +376,7 @@ if(WIN32)
     hparams_core
     parm_ui
     yolo_capi
+    seg_capi
     openvino::runtime
     ${OpenCV_LIBS}
     exiv2lib
@@ -356,6 +398,7 @@ else()
     hparams_core
     parm_ui
     yolo_capi
+    seg_capi
     openvino::runtime
     ${OpenCV_LIBS}
     exiv2lib
@@ -405,8 +448,104 @@ if(WIN32)
       "-DVCPKG_BIN_DEBUG=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/bin"
       "-DOUT_DIR=$<TARGET_FILE_DIR:${ProjectName}>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_openvino_plugins.cmake"
-    COMMENT "Copying OpenVINO runtime/plugin DLLs → output"
+    COMMENT "Copying OpenVINO runtime/plugin DLLs → bin/openvino/"
   )
+  # MSVC 运行库 app-local 部署：新机器没装 VC++ Redistributable 也能跑。
+  # 目录来源：优先 VCToolsRedistDir（vcvars 里设的），否则从编译器路径推 VS 安装根。
+  set(_redist "")
+  if(DEFINED ENV{VCToolsRedistDir} AND EXISTS "$ENV{VCToolsRedistDir}/x64/Microsoft.VC142.CRT")
+    set(_redist "$ENV{VCToolsRedistDir}/x64/Microsoft.VC142.CRT")
+  else()
+    # .../VC/Tools/MSVC/<ver>/bin/Hostx64/x64/cl.exe -> .../VC  （6 级上溯）
+    get_filename_component(_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    get_filename_component(_vs_vc "${_cl_dir}/../../../../../.." ABSOLUTE)
+    file(GLOB _redist_cands "${_vs_vc}/Redist/MSVC/*/x64/Microsoft.VC142.CRT")
+    if(_redist_cands)
+      list(SORT _redist_cands)
+      list(GET _redist_cands -1 _redist)
+    endif()
+    unset(_redist_cands)
+    unset(_cl_dir)
+    unset(_vs_vc)
+  endif()
+  message(STATUS "MSVC redist        : ${_redist}")
+  add_custom_command(TARGET ${ProjectName} POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+      "-DREDIST_DIR=${_redist}"
+      "-DOUT_DIR=$<TARGET_FILE_DIR:${ProjectName}>"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_vc_runtime.cmake"
+    COMMENT "Copying MSVC runtime DLLs → bin/"
+  )
+  unset(_redist)
+  # TensorRT 运行时集中到 bin/tensorrt/（与 bin/openvino/ 对称）。
+  #   默认全拷（含 sm75/sm80/sm86/sm89/sm90/sm100/sm120 全部 builder resource）
+  #   —— engine 编译必须加载与目标显卡 SM 精确匹配的那一个（PTX 不兜底，实测），
+  #   只带本机 SM 的话换台机器就编不出 engine。
+  #   想瘦身：-DTENSORRT_SM_FILTER=ON（只拷本机 SM + PTX，适合"只为这一台机器做包"）。
+  if(SEG_TENSORRT_LINK_LIBS)
+    set(_trt_bin "")
+    foreach(_cand "${TENSORRT_ROOT}/bin" "${TENSORRT_ROOT}/lib")
+      file(GLOB _probe "${_cand}/nvinfer*.dll")
+      if(_probe)
+        set(_trt_bin "${_cand}")
+        break()
+      endif()
+    endforeach()
+    unset(_probe)
+
+    # CUDA 侧运行库（cudart / cublas / cublasLt / nvrtc）：优先 CUDA_PATH，其次 TENSORRT_ROOT
+    set(_trt_extra "")
+    foreach(_cand "$ENV{CUDA_PATH}/bin" "$ENV{CUDA_HOME}/bin" "${TENSORRT_ROOT}/bin")
+      if(_cand AND EXISTS "${_cand}")
+        list(APPEND _trt_extra "${_cand}")
+      endif()
+    endforeach()
+    if(TENSORRT_EXTRA_BIN)
+      list(APPEND _trt_extra ${TENSORRT_EXTRA_BIN})
+    endif()
+    list(REMOVE_DUPLICATES _trt_extra)
+
+    # MSVC 运行库也放一份进 bin/tensorrt/，这样"只加这一个 PATH"就能加载
+    set(_redist_trt "")
+    if(DEFINED ENV{VCToolsRedistDir} AND EXISTS "$ENV{VCToolsRedistDir}/x64/Microsoft.VC142.CRT")
+      set(_redist_trt "$ENV{VCToolsRedistDir}/x64/Microsoft.VC142.CRT")
+    endif()
+
+    set(_trt_sm "all")
+    if(TENSORRT_SM_FILTER)
+      set(_trt_sm "")
+      execute_process(
+        COMMAND nvidia-smi --query-gpu=compute_cap --format=csv,noheader
+        OUTPUT_VARIABLE _cc OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+      if(_cc MATCHES "([0-9]+)\\.([0-9]+)")
+        set(_trt_sm "${CMAKE_MATCH_1}${CMAKE_MATCH_2}")
+      endif()
+      unset(_cc)
+    endif()
+    message(STATUS "TensorRT runtime   : ${_trt_bin}  (SM=${_trt_sm}, extra=${_trt_extra})")
+    add_custom_command(TARGET ${ProjectName} POST_BUILD
+      COMMAND ${CMAKE_COMMAND}
+        "-DTENSORRT_BIN=${_trt_bin}"
+        "-DTENSORRT_EXTRA_BIN=${_trt_extra}"
+        "-DTENSORRT_SM=${_trt_sm}"
+        "-DREDIST_DIR=${_redist_trt}"
+        "-DOUT_DIR=$<TARGET_FILE_DIR:${ProjectName}>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_tensorrt_runtime.cmake"
+      COMMENT "Copying TensorRT runtime DLLs → bin/tensorrt/"
+    )
+    # 部署文档随包走（源文件在 doc\ 里入库，构建时拷一份到 bin\tensorrt\README.md）
+    add_custom_command(TARGET ${ProjectName} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${ProjectName}>/tensorrt"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/doc/tensorrt_deploy.md"
+        "$<TARGET_FILE_DIR:${ProjectName}>/tensorrt/README.md"
+      COMMENT "Copying TensorRT deployment doc → bin/tensorrt/README.md"
+    )
+    unset(_trt_bin)
+    unset(_trt_extra)
+    unset(_trt_sm)
+    unset(_redist_trt)
+  endif()
   # 同步生成的算子签名数据库 → 包 help/。
   # HALCON 从 help/operators_en_US.num 读取各算子签名做调用校验；
   # 若不同步，改了参数个数的算子会按旧签名校验失败而被静默跳过（不派发）。

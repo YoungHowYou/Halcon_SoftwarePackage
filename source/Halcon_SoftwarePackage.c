@@ -1,4 +1,4 @@
-﻿#include <stdio.h>
+#include <stdio.h>
 #include "Halcon_SoftwarePackage.h"
 #pragma region StringByImage
 
@@ -385,6 +385,11 @@ Herror Ccv_median_blur(Hproc_handle proc_handle)
     return HCcv_median_blur(proc_handle);
 }
 
+Herror Ccv_resize(Hproc_handle proc_handle)
+{
+    return HCcv_resize(proc_handle);
+}
+
 Herror Ccv_reshape(Hproc_handle proc_handle)
 {
     return HCcv_reshape(proc_handle);
@@ -408,6 +413,26 @@ Herror Ccv_sep_filter2d(Hproc_handle proc_handle)
 Herror Ccv_measure_pos(Hproc_handle proc_handle)
 {
     return HCcv_measure_pos(proc_handle);
+}
+
+Herror Ccv_circle_measure_pos(Hproc_handle proc_handle)
+{
+    return HCcv_circle_measure_pos(proc_handle);
+}
+
+Herror Ccv_circle_fit(Hproc_handle proc_handle)
+{
+    return HCcv_circle_fit(proc_handle);
+}
+
+Herror Ccv_plane_fit(Hproc_handle proc_handle)
+{
+    return HCcv_plane_fit(proc_handle);
+}
+
+Herror Ccv_plane_fit_multi(Hproc_handle proc_handle)
+{
+    return HCcv_plane_fit_multi(proc_handle);
 }
 
 Herror Ccv_blur(Hproc_handle proc_handle)
@@ -912,6 +937,16 @@ Herror CHyolo_seg_detect(Hproc_handle proc_handle)
     return Hyolo_seg_detect(proc_handle);
 }
 
+Herror CHsemseg_load_model(Hproc_handle proc_handle)
+{
+    return Hsemseg_load_model(proc_handle);
+}
+
+Herror CHsemseg_predict(Hproc_handle proc_handle)
+{
+    return Hsemseg_predict(proc_handle);
+}
+
 Herror CHparam_create(Hproc_handle proc_handle)
 {
     return Hparam_create(proc_handle);
@@ -938,4 +973,17 @@ Herror CHjson_to_param(Hproc_handle proc_handle)
 Herror CHparm_ui_show(Hproc_handle proc_handle)
 {
     return Hparm_ui_show(proc_handle);
+}
+
+/* ============================================================
+   TensorRT / ResUNet34 语义分割模块（ONNX -> engine 编译缓存）
+   ============================================================ */
+Herror CHsemseg_trt_load_model(Hproc_handle proc_handle)
+{
+    return Hsemseg_trt_load_model(proc_handle);
+}
+
+Herror CHsemseg_trt_predict(Hproc_handle proc_handle)
+{
+    return Hsemseg_trt_predict(proc_handle);
 }

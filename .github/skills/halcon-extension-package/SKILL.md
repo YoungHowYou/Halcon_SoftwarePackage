@@ -54,8 +54,10 @@ Halcon_SoftwarePackage/             → 扩展包（沿用现有包，勿新建�
 | `Halcon_Ransac.def` | 1 | 算法在 `cvr_core`（`ransac::ransac_run`） |
 | `Halcon_OpenCV.def` | 43 | 直接写在 supply（`cv::`）；唯一例外 `cv_measure_*` 复用 `cvr::cvr_measure_pos` |
 | `Halcon_Math` / `Sqlite` / `Modbus` / `Spdlog` / `Mysql` | 11/5/14/20/3 | 直接写在 supply（muparser+Eigen+armadillo / sqlite3 / libmodbus / spdlog / libmysql） |
-| `Halcon_Dict.def` | 13 | `hdict_core`（HDict 句柄）+ `hparams_core`（HParam 句柄），supply 只做参数搬运；例程 `examples/hdict_demo.hdev` |
+| `Halcon_Dict.def` | 15 | `hdict_core`（`HDict` 句柄，11 个 `hdict_*`）+ `hparams_core`（`HParam` 句柄，`param_*` / `load_param` / `json_to_param`），supply 只做参数搬运；例程 `examples/hdict_demo.hdev` |
 | `Halcon_ParmUI.def` | 1 | `parm_ui`（`parmsetting/` 子工程：ImGui+GLFW 参数配置模态窗口），直接写在 supply（`Hparm_ui_show` 只包 `parm_ui_json()`）；例程 `examples/parm_ui_show.hdev` |
+| `Halcon_OpenVino.def` | 4 | `yolo_core`（`OpenvinoLoadModel`/`yolo_seg_detect`）+ `seg_core`（`semseg_load_model`/`semseg_predict`），supply 只搬字典（**HALCON 原生 dict**，边界桥 `HDictObj::NativeDict`） |
+| `Halcon_TensorRT.def` | 2 | `seg_core` 的 TensorRT 后端（`seg::TrtModel` / `seg_capi` 的 `seg_trt_*`）：ONNX → engine 编译 + 同目录缓存（文件名带模型指纹/显卡 CC/精度/TRT 版本）；推理策略与 OpenVINO 后端共用 `seg::predict_with`。例程 `examples/semseg_trt_demo.hdev`。TAG `0xC0FFEF00`，TensorRT DLL 走 `/DELAYLOAD` |
 
 **「cv_region 合并成单头 + 单 cpp」——已于 2026-09-27 执行完成（实测数据存档，勿重复测量）**：
 
@@ -134,7 +136,18 @@ Halcon_SoftwarePackage/             → 扩展包（沿用现有包，勿新建�
 **签名格式**：`算子名<- CH物理名[输入对象:输出对象:输入控制:输出控制]`；全控制参数（无对象）用 `[::In1,In2:Out1,Out2]`（两个冒号开头）。
 **参数声明块顺序必须严格 = 签名顺序**：全部输入对象 → 全部输出对象 → 全部输入控制 → 全部输出控制。新参数追加在段末尾。
 **控制参数必填**：`default_type`（handle/integer/real/string）、`sem_type`、`multivalue`；tuple 用 `multivalue: true`。
-**枚举/宏参数**：DEF 用 `type_list: string,integer`，supply 用 `read_enum_param`（先按字符串取，表映射失败再按数值字符串/整数解析）。映射用小表线性查找（≤16 项，比哈希表快），大小写不敏感；Threshold 类可 "|" 组合（"binary|otsu"）。
+**枚举/宏参数（两条路线，择一）**：
+- **能拿到符号名就透传字符串**：底层 SDK/协议本身用符号名（GenICam 节点名、SDK 的 `SetXxxByString`）时，DEF 写 `type_list: string` + `value_list: Mono8,Mono10,Mono12;`，supply 把字符串原样交给 SDK（海康 MVS：`MV_CC_SetEnumValueByString(handle, strKey, strValue)`，`MvCameraControl.lib` 已导出该符号，配套 `MV_CC_GetEnumEntrySymbolic` 可列举符号名），**不自建映射表**。HDevelop 参数窗口据此给出下拉选择，用户直接选中符号名。
+- **底层只认整数**（OpenCV flags 等）：DEF 写 `type_list: string,integer`，supply 用 `read_enum_param`（先按字符串取，表映射失败再按数值字符串/整数解析）。映射用小表线性查找（≤16 项，比哈希表快），大小写不敏感；Threshold 类可 "|" 组合（"binary|otsu"）。实现样例：`source/Halcon_OpenCV.cpp` 的 `enum_from_string`/`fetch_str`/`fetch_long`/`read_enum_param`。
+- **两条路线别混用**：一旦写了 `value_list`，HALCON 在校验层就强制取值集合，supply 的大小写不敏感/别名/"|" 组合全部失效（见下）。
+
+**`values` vs `value_list`（HALCON 24.11 实测）**：
+- `values:`（**建议值**）**不校验**：`dyn_threshold` 的 `Offset` 传列表外的 `6.0` → 接受。
+- `value_list:`（**完整允许值**）**强制校验且区分大小写**：`LightDark` 传 `'bogus'` → `1302 / 21000 Wrong value of control parameter 2`；`'Dark'` 同样被拒，只有 `'dark'` 通过。
+- `type_list` 里没有 `string` 时传字符串一律报错：`Offset`（`type_list: integer,real`）传 `'6.0'` → `1201 Wrong type of control parameter 1`。**HALCON 不做字符串→数值自动转换**，所以"用字符串选择"的前提是该参数 `type_list` 含 `string`。
+- `read_enum_param` 的双分支必须保留：`type_list: string,integer` 时整数可能以 `INT_PAR` 到达（`HGetSPar(STRING_PAR)` 失败 → 回落整数分支），数值形式的字符串也要用 `strtol` 兜住。
+- `get_param_info` 在 24.11 仍存在但**返回空 tuple**，别指望它读 DEF 槽位做校验或生成文档。
+
 **tuple 类型**：坐标/数值 tuple 参数若声明 `type_list: real`，传整数 tuple 会报 1203「Wrong type of control parameter」（HALCON 在校验层就拒）。要兼容整数字面量：DEF 用 `type_list: real,integer`，supply 用 `HGetPElemD(ph, par, CONV_CAST, ...)`（CONV_NONE 不转整型）。
 **默认值**：`default_value` 仅供 C/C++/Python 接口，HDevelop 调用必须传满全部参数（见 §6）。
 **multivalue 三态**（手册 §2.3.5）：`false` = 恰好 1 个值；`true` = 必须传 tuple；`optional` = 两者皆可。**输出参数可能返回 0 个值时（如 select 类可能空结果）必须 `true`/`optional`**。
@@ -178,20 +191,20 @@ Halcon_SoftwarePackage/             → 扩展包（沿用现有包，勿新建�
     **hrun/CLI 宿主兜得住**（12 条错误输入全不崩），但 **HDevelop 下异常会逃到 GUI 层 → `std::terminate` → `abort()` → 闪退**
     （事件日志 `0xe06d7363` + `0xc0000409`，故障模块是 hcanvas.dll / halcon.dll，**根本不是我们的 DLL，极易误判**）。
     已按此加固：`Halcon_OpenCV.cpp` 的 remap / orb / akaze / sift / bf_knn / affine_partial2d / rigid_2d + `Halcon_Dict.cpp` 的 json_to_param。
-**dict 输入输出约定**（本项目自创模式，样例 `source/Halcon_OpenCV.cpp` 的 `HCcv_orb_detect` / `HCremap`）：
+**dict 输入输出约定**（2026-11-25 起：算子接 **HALCON 原生 dict**，与 halconLite 扩展包接口一致；样例 `source/Halcon_OpenCV.cpp` 的 `HCcv_orb_detect` / `HCremap`）：
 
 DEF 侧：算子退化为**只有一个 handle 控制参数** `[::DictHandle:]`（`default_type: handle; sem_type: handle; type_list: handle; multivalue: false;`），键清单不写进签名。
 
-Supply 侧四步：
+Supply 侧：用 `include/Halcon_DictObject.h` 的 **`HDictObj::NativeDict`** 边界桥（原生 dict ⇄ 内部 `hdict_core::Dict`），**不要**再手搓 `HGetPPar` + `HTuple` 那套：
 ```cpp
-const Hcpar* dict; INT4_8 num;
-HGetPPar(proc_handle, 1, &dict, &num);              // ① HANDLE_PAR 的 Hcpar 数组
-HTuple hv_DictHandle(const_cast<Hcpar*>(dict), 1);   // ② 浅包成 HTuple（borrow，不拷、不占所有权）
-GetDictObject(&ho_In, hv_DictHandle, "InputImage"); // ③ 用 HalconCpp API 直接读写键
-try { GetDictTuple(hv_DictHandle, "ScaleFactor", &t); scale = t.D(); } catch (...) {}  // 键不存在抛异常 → 默认值兜底
-SetDictTuple(hv_DictHandle, "NumKeypoints", (Hlong)n);                                 // 结果写回同一 dict
-GenImage1(&ho_Desc, "byte", w, n, (Hlong)desc.data); SetDictObject(ho_Desc, hv_DictHandle, "Descriptors");
+HDictObj::NativeDict native(proc_handle, 1);   // 1 = 字典输入控制参数号
+if (!native.ok()) return H__LINE__ * 10000;    // 非 handle / 不是 dict 句柄
+DictPtr d = native.dict();                     // 之后照常用 hdict_core API 读写
+// ... 算法本体（cv_flow / yolo_capi / seg_capi 都吃 DictPtr）
+return H_MSG_TRUE;                             // native 析构时把新增/改动的键回写进调用方 dict
 ```
+- **桥的语义**：进入时把原生 dict 的键搬成内部 Dict（元组 ⇄ json，对象 ⇄ `shared_ptr<HObject>`，子 dict / 句柄值不搬）；退出时只回写**新增的键**与**值被改过的键**（`tupleSnap_` 比对 json 文本），调用方原样塞进来的对象键不重复写，`HDictObj::WriteObject` 产出的对象（`HDictNativeObjectRef`）一定回写。
+- **坑（实测）**：① `HTuple` 空值参与拼接**仍是空**（`HTuple() += HTuple("x")` → 长度 0），构造字符串数组必须首元素直接赋值，再 `TupleConcat`；② `get_dict_param(dict,'keys',[],Keys)` 可用，但 `'key_kind'` / `'key_dim'` / `'default_view'` 在 24.11 **不支持**（报 1302）——判类型就靠 `GetDictTuple` / `GetDictObject` 谁抛异常；③ 算子产出的 Region 数组经 `SetDictObject` 写进**调用方 dict** 后确实跨调用存活（已用 `yolo_seg_detect` 的 `BoundingBoxes`/`ClassLabelImage` 实测）。
 - **适用判据**：可选参数多且全开放（≥5 个，如 orb/sift/akaze 的 8 个检测参数）、或要一次传多张图（remap 的 InputImage/OutputImage/MapX/MapY 4 张）。参数少仍用普通控制参数按位传。
 - **收益**：签名不随开放参数膨胀；键可后加（向后兼容）；输入输出合一，HDevelop 端一个 dict 变量往返；图像经 dict 传 → `GetImagePointer1` 拿指针直接包 `cv::Mat` 零拷贝（输出图也可以这样反向写回）。
 - **代价（必须知道）**：① **键名写错不报错**——try/catch 兜底后静默取默认，不会变成无效行，§6 那套 `hrun -P` 定位手段对 dict 键失灵，排错只能靠 supply 日志；② 失去 HDevelop 参数静态校验和 F1 参数表，键清单/默认值必须写全在 `short.english` 里；③ `.L()` 取整、`.D()` 取实数，类型不符抛异常；④ 中文键名虽能编译（`u8"..."`，源文件须 UTF-8 BOM），但**一律用英文键**（`InputImage`/`OutputImage` 这类），便于迁移到别的容器和外部语言调用；⑤ 借包的 HTuple 只在当前算子调用内有效，别存进 static/helper 跨越调用边界。
@@ -230,6 +243,8 @@ GenImage1(&ho_Desc, "byte", w, n, (Hlong)desc.data); SetDictObject(ho_Desc, hv_D
 | `BFMatcher(crossCheck=true)` 仍调 `knnMatch` | 匹配数恒为 0 | crossCheck 必须走 `bf.match()` |
 | 对 object 用 `\|Conn\|` 求长度（`\|...\|` 只对 tuple 有效） | **该变量涉及的所有行**（含赋值它的那行）一并判为无效行、静默 no-op；`hrun -v` 只报「Control variable is not instantiated」，看不出真凶 | 数对象用 `count_obj(Conn, N)`；用 `hrun -P` 列出全部无效行 |
 | 用了 24.11 里不存在的 `tuple_strstr` | 该行判无效行（“Error loading … invalid program line”），输出全空 | 字符串查找用 **`strstr(Str, Sub)`**（返回索引 / -1）；HALCON 里并不是所有 `tuple_*` 都有对应名 |
+| 想用字符串符号名选枚举，但 DEF 仍是 `type_list: integer` | `1201`/`1302` Wrong type of control parameter，supply 根本收不到 | `type_list: string,integer`（或 `string`）+ 可选 `value_list`；HALCON 不会把字符串转数值 |
+| 既写 `value_list` 又指望 supply 里大小写不敏感/别名生效 | 大小写不符直接 `1302`，supply 收不到值 | 二选一：要宽松映射（别名、管道符组合）就别写 `value_list` |
 | supply 里裸调 halconcpp（dict 类算子）而输入不对 | **HDevelop 闪退**（事件日志 `0xe06d7363` / `0xc0000409`，故障模块 hcanvas.dll / halcon.dll）；**hrun 下只报错不崩** ⇒ 极难复现、极易误判 | 给算子加 function-try-block（见 §3 规则 16） |
 | `Halcon_SoftwarePackage_html` 目标在 MSBuild 里报 `Access violation`（error MSB8066 / warning MSB8065） | 整包构建“失败”，但主库与 help 库其实已生成 | **既有问题**（手工跑同一条 `hcomp -u -R` 命令 exit=0）⇒ 手工 `hcomp -u -R -p<包> -len_US <全部 def>` + robocopy 同步 `doc/html` 即可 |
 | dict 里数值类型与算子预期不符（如 `load_param` 返回 **real** 而算子用 `.L()` 读整数） | `cv_orb_detect` 报 `30050` / “unknown extension error”（hrun 下不崩，HDevelop 同样报错） | dict 读整数键统一用 `(int)X.D()`（`L()` 只认整数）；写回时整数必须用 `LONG_PAR`（别用 `is_number()` 一把抓成 `DOUBLE_PAR`，见 §3） |
