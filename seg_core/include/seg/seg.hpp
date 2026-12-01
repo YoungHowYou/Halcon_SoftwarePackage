@@ -7,8 +7,8 @@
  *   输出  : 1xCxWxH FP32，SoftMax 已烘焙进图，通道 0 = 背景，1..C-1 = 前景类
  *
  * Halo 滑窗（训练侧 DefectPatchDataset 的 patch_size/crop_size 机制在推理侧的对应）：
- *   模型输入 W（窗口），halo = (W - crop)/2；每个窗口只有中心有效区
- *   [halo, W-halo) 的输出可信，拼接时重叠处按概率累加平均。
+ *   模型输入 W（窗口），halo = W - crop 是**四边合计**的不可信宽度（每侧内缩 halo/2）；每个窗口只有中心有效区
+ *   [halo/2, W-halo/2) 的输出可信，拼接时重叠处按概率累加平均；步长上限 = W - halo。
  *   图 <= 窗口：不启用滑窗——等于直接送，小于四周补黑（原始域 0），输出裁回原尺寸。
  *
  * 两个后端共用同一套推理策略（predict_with）：OpenVINO 的 Model（.xml/.bin）与
@@ -61,14 +61,14 @@ std::vector<std::string> read_class_names(const std::string& model_path);
 
 // 与后端无关的推理策略：小图补黑直送 / 大图按 Halo 滑窗、重叠处概率累加平均、
 // argmax + 逐类阈值（赢家是前景类且平均概率 >= thr[类号-1] 才保留）。
-// thr = 本次显式给的逐类阈值（长度不足沿用 def_thr），stride <= 0 表示取窗口宽。
+// thr = 本次显式给的逐类阈值（长度不足沿用 def_thr），stride <= 0 / 未传取默认 512（上限 = 窗口 − halo，超限夹紧）。
 bool predict_with(Backend& backend, const cv::Mat& image,
                   const std::vector<float>& thr, const std::vector<float>& def_thr,
                   int halo, int stride, cv::Mat& label, std::string& err);
 
 class Model : public Backend {
 public:
-    // halo/stride 在加载时固化，推理期不可改；stride = 0 表示取模型输入宽度。
+    // halo/stride 在加载时固化，推理期不可改；stride <= 0 / 未传取默认 512（上限 = 窗口 − halo，超限夹紧），超过该上限也会被夹紧。
     // 类别名优先读模型同目录 metadata.yaml 的 class_names，缺失退化为 "1".."N-1"。
     bool load(const std::string& xml_path, const std::string& device,
               int halo, int stride, std::string& err);
@@ -105,8 +105,8 @@ private:
     int                input_w_      = 0;
     int                input_h_      = 0;
     int                num_classes_  = 0;   // 前景类数
-    int                halo_         = 64;
-    int                stride_       = 0;
+    int                halo_         = 32;
+    int                stride_       = 512;
     std::vector<float>             def_thr_;
     std::vector<std::string>       class_names_;
 };
@@ -139,7 +139,7 @@ public:
     TrtModel& operator=(const TrtModel&) = delete;
 
     // device：'GPU' / 'GPU:0' / 'CUDA:0' / '0'（TensorRT 只有 GPU；CPU/NPU 会被拒绝）
-    // halo/stride 在加载时固化，stride = 0 表示取模型输入宽度。
+    // halo/stride 在加载时固化，stride <= 0 / 未传取默认 512（上限 = 窗口 − halo，超限夹紧），超过该上限也会被夹紧。
     // 类别名优先读 ONNX 同目录 metadata.yaml 的 class_names，缺失退化为 "1".."N-1"。
     bool load(const std::string& onnx_path, const std::string& device,
               const TrtOptions& opt, int halo, int stride, std::string& err);

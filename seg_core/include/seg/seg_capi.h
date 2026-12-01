@@ -51,8 +51,8 @@ typedef void *SegModel;   /* 模型句柄：seg_openvino_load_model 产出，seg
  * 中文键写成 UTF-8 转义，避免调用方源码编码（GBK/UTF-8）影响键名匹配 */
 #define SEG_DICT_MODEL_PATH   "\xe5\xb7\xa5\xe7\xa8\x8b\xe8\xb7\xaf\xe5\xbe\x84"  /* 工程路径 */
 #define SEG_DICT_DEVICE       "\xe4\xbd\xbf\xe7\x94\xa8\xe8\xae\xbe\xe5\xa4\x87"  /* 使用设备 */
-#define SEG_DICT_HALO         "Halo"          /* 窗口边缘不可信区宽度（默认 64）*/
-#define SEG_DICT_STRIDE       "Stride"        /* 滑窗步长（默认 = 模型输入宽）*/
+#define SEG_DICT_HALO         "Halo"          /* 窗口四边合计的不可信宽度，每侧内缩 halo/2；默认 32*/
+#define SEG_DICT_STRIDE       "Stride"        /* 滑窗步长（默认 512，上限 = 模型输入宽 - Halo，超过该上限被夹紧）*/
 #define SEG_DICT_THRESHOLD    "\xe9\x98\x88\xe5\x80\xbc"                        /* 阈值 */
 #define SEG_DICT_WIDTH        "\xe5\xae\xbd"                                    /* 宽 */
 #define SEG_DICT_HEIGHT       "\xe9\xab\x98"                                    /* 高 */
@@ -93,8 +93,8 @@ SEG_CAPI_API int seg_openvino_check_runtime(char *version, int version_len);
 
 /*=============================================================================
  * semseg_load_model(::DictHandle:Handle)
- *   读字典：'工程路径'（必填）、'使用设备'（必填）、'Halo'（选填，默认 64）、
- *           'Stride'（选填，默认 = 模型输入宽）、'阈值'（选填，默认 0.6，单个数值广播）
+ *   读字典：'工程路径'（必填）、'使用设备'（必填）、'Halo'（选填，默认 32）、
+ *           'Stride'（选填，默认 512，上限 = 模型输入宽 - Halo，超过该上限被夹紧）、'阈值'（选填，默认 0.6，单个数值广播）
  *   写字典：'宽' '高'（模型输入尺寸）、'类别数'、'类别名'（tuple）、'类号'（tuple 1..N）、
  *           '阈值'（展开成逐类 tuple，与 '类别名' 一一对应）
  *   halo/stride/默认阈值加载后固化进句柄，推理期不可改。

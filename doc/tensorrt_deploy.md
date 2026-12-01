@@ -240,7 +240,7 @@ TensorRT 的 engine 与 **显卡型号（SM）+ TensorRT 版本 + 精度 + 输�
 |---|---|---|
 | `'工程路径'` | string | **`.onnx`** 路径（TensorRT 直接吃 ONNX） |
 | `'使用设备'` | string | **只支持 GPU**：`'GPU'` / `'GPU:0'` / `'CUDA:1'` / `'0'`；写 `'CPU'`/`'NPU'` 会直接报错 |
-| `'Halo'` / `'Stride'` | int | 滑窗参数（默认 64 / 模型输入宽），加载后固化 |
+| `'Halo'` / `'Stride'` | int | 滑窗参数（默认 32 / 512，上限 = 模型输入宽 − Halo），加载后固化 |
 | `'阈值'` | real / tuple | 逐类阈值，默认 0.6 |
 | `'精度'` | string | `FP32`（默认）；`FP16`/`INT8` 仅 TensorRT 10 及更早可用 |
 | `'引擎路径'` | string | 指定 engine 文件（默认自动放 ONNX 同目录并自动命名） |
@@ -263,7 +263,7 @@ TensorRT 的 engine 与 **显卡型号（SM）+ TensorRT 版本 + 精度 + 输�
 | **`缺少 nvinfer_builder_resource_sm89_11.dll（本机显卡计算能力 SM=89…PTX 不能替代）`** | 本目录缺该显卡 SM 对应的编译资源 | 从本目录已有的其它 SM 文件同源补齐（TensorRT wheel 的 `tensorrt_libs/`），或按 1.1 用 `-DTENSORRT_SM_FILTER=OFF` 重建；也可直接把已编好的 `.engine` 放到 ONNX 同目录（推理不需要它） |
 | `engine 编译失败：… Unable to load library: nvinfer_builder_resource_smNN_11.dll: 126` | 同上（旧版本包没有前置自查，才会见到这条原始报文） | 同上 |
 | 首次运行很慢（30 秒+），之后正常 | 正在编译 engine（正常） | 之后走缓存；或按第 5 节预生成 `.engine` |
-| `Halo 非法：需要 0 <= halo < 窗口尺寸/2` | `'Halo'` 给大了 | 减小 `'Halo'`（544 输入建议 ≤ 64） |
+| `Halo 非法：需要 0 <= halo < 窗口尺寸` | `'Halo'` 给大了 | 减小 `'Halo'`（544 输入建议 ≤ 32） |
 | `TensorRT 只支持 GPU，'使用设备' 不能是 'CPU'` | 传了 CPU/NPU | 改成 `'GPU'` |
 | `本机 TensorRT 11 起不再有 FP16/INT8 的 builder flag` | 传了 `'精度'='FP16'/'INT8'` 且运行时是 TRT 11+ | 改 `'FP32'`，或在导出侧直接把模型转成 FP16 |
 | `本机没有可见的 NVIDIA GPU` | 驱动未装 / 显卡被禁用 | 装驱动，`nvidia-smi` 验证 |

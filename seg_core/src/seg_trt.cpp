@@ -363,8 +363,8 @@ struct TrtModel::Impl {
     int input_w_       = 0;
     int input_h_       = 0;
     int num_classes_   = 0;
-    int halo_          = 64;
-    int stride_        = 0;
+    int halo_          = 32;
+    int stride_        = 512;
     bool engine_built_ = false;    /* true = 本次加载时新编译 */
     std::string engine_file_;      /* 实际使用的 engine 路径 */
     std::vector<std::string> class_names_;
@@ -877,12 +877,18 @@ bool TrtModel::load(const std::string& onnx_path, const std::string& device,
     }
 
     /* 3. halo/stride 固化 + 类别名（同 OpenVINO 后端：优先 metadata.yaml 的 class_names）*/
-    if (halo < 0 || 2 * halo >= std::min(impl_->input_w_, impl_->input_h_)) {
-        err = "Halo 非法：需要 0 <= halo < 窗口尺寸/2";
+    if (halo < 0 || halo >= std::min(impl_->input_w_, impl_->input_h_)) {
+        err = "Halo 非法：需要 0 <= halo < 窗口尺寸（halo 为四边合计宽度，每侧内缩 halo/2）";
         return false;
     }
     impl_->halo_   = halo;
-    impl_->stride_ = (stride > 0) ? stride : impl_->input_w_;
+    // 步长默认 512，上限 = 窗口减去 halo（有效区宽度；再大相邻有效区之间就会留缝，
+    // 缝里没有窗口贡献 → 标签掉成背景）；超限夹紧（同 OpenVINO 后端）
+    {
+        const int stride_cap =
+            std::max(1, std::min(impl_->input_w_, impl_->input_h_) - halo);
+        impl_->stride_ = (stride > 0) ? std::min(stride, stride_cap) : stride_cap;
+    }
 
     impl_->class_names_ = read_class_names(onnx_path);
     if (impl_->class_names_.empty()) {

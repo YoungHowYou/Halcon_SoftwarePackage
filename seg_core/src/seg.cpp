@@ -3,7 +3,7 @@
  *
  * 预处理对应 mmseg SegDataPreProcessor：bgr_to_rgb=True，mean/std 归一化（0-255 直送），
  * pad_val=0（补黑在原始域做，再归一化）。滑窗语义对齐训练侧 Halo 机制：
- * 每窗只取中心 [halo, win-halo) 有效区，重叠处概率累加平均后 argmax + 逐类阈值。
+ * halo 是四边合计宽度（每侧内缩 halo/2），每窗只取中心有效区，重叠处概率累加平均后 argmax + 逐类阈值。
  */
 #include "seg/seg.hpp"
 
@@ -22,6 +22,22 @@ namespace {
 // ImageNet mean/std（metadata.yaml 固定值，模型重训练不换数据配方就不必动）
 const float kMean[3] = {123.675f, 116.28f, 103.53f};
 const float kStd[3]  = {58.395f,  57.12f,  57.375f};
+
+/* 取 x,y 起 win_w×win_h 的窗口：越界部分补黑（原始域 0），保证 forward 收到的
+ * 永远是模型输入尺寸。窗口完全落在图像内时返回零拷贝视图，否则拷一份补齐的。 */
+cv::Mat extract_window(const cv::Mat& img, int x, int y, int win_w, int win_h)
+{
+    const cv::Rect want(x, y, win_w, win_h);
+    const cv::Rect got = want & cv::Rect(0, 0, img.cols, img.rows);
+    if (got == want) return img(got);
+
+    cv::Mat canvas(win_h, win_w, img.type(), cv::Scalar(0, 0, 0));
+    if (got.width > 0 && got.height > 0)
+    {
+        img(got).copyTo(canvas(cv::Rect(got.x - x, got.y - y, got.width, got.height)));
+    }
+    return canvas;
+}
 
 /* 解析 JSON 风格字符串数组字面量（["a", "b"] 或 ['a', 'b']，yaml 两种引号都认）——
  * 不引 JSON 库，只处理引号串与 \ 转义 */
@@ -113,7 +129,7 @@ bool predict_with(Backend& backend, const cv::Mat& image,
 
     const int W0 = bgr.cols, H0 = bgr.rows;
     const int win_w = backend.input_width(), win_h = backend.input_height();
-    const int step = (stride > 0) ? stride : win_w;
+    const int step_req = (stride > 0) ? stride : 0;        // 0 = 用户未指定，取自动值
     std::vector<float> thr_eff = def_thr;                  // 先取加载时固化的逐类默认
     thr_eff.resize(num_classes, 0.6f);
     for (int i = 0; i < num_classes && i < (int)thr.size(); ++i)
@@ -151,18 +167,33 @@ bool predict_with(Backend& backend, const cv::Mat& image,
         return true;
     }
 
-    // 大图：滑窗。起点 0, step, ...，并保证最后一窗贴边（覆盖右/下边缘）。
-    std::vector<int> ys, xs;
+    // 大图：滑窗。
+    //
+    // 有效区语义（对齐训练侧 Halo 机制）：`halo` 是窗口**四边合计**的不可信宽度，
+    // 每侧内缩 halo/2（奇数时后侧多 1 像素），所以有效区 = 窗口 − halo。
+    // halo 这一圈是卷积 padding / 感受野污染区，只采信中心。
+    // 但 halo **只在有相邻窗口的那一侧收**——贴图像边的窗口外侧没有邻居，内缩只会
+    // 白丢边缘像素（旧实现四边一律内缩，于是图像最外一圈 count==0，标签掉成背景）。
+    //
+    // 步长硬约束：相邻窗口的有效区必须相接或重叠，即
+    //     step <= win - halo
+    // 否则两条有效区之间留缝，缝里 count==0 同样掉成背景。
+    // 用户显式给的步长超限时按上限夹紧。
+    const int cap_x = std::max(1, win_w - halo);
+    const int cap_y = std::max(1, win_h - halo);
+    const int step_x = (step_req > 0) ? std::min(step_req, cap_x) : cap_x;
+    const int step_y = (step_req > 0) ? std::min(step_req, cap_y) : cap_y;
+
+    // 起点 0, step, ...，最后一窗贴边（保证覆盖右/下边缘）
     auto make_starts = [](int len, int win, int st) {
         std::vector<int> v;
-        const int last = len - win;
-        if (last < 0) { v.push_back(0); return v; }
-        for (int p = 0; p <= last; p += st) v.push_back(p);
-        if (v.back() != last) v.push_back(last);
+        if (len <= win) { v.push_back(0); return v; }
+        for (int p = 0; p + win < len; p += st) v.push_back(p);
+        v.push_back(len - win);
         return v;
     };
-    ys = make_starts(H0, win_h, step);
-    xs = make_starts(W0, win_w, step);
+    const std::vector<int> ys = make_starts(H0, win_h, step_y);
+    const std::vector<int> xs = make_starts(W0, win_w, step_x);
 
     // 概率累加器（全类 float + 计数），重叠处平均；内存 ≈ (C+1)*W0*H0*4 字节
     const int C = num_classes + 1;
@@ -171,14 +202,24 @@ bool predict_with(Backend& backend, const cv::Mat& image,
         prob_sum[c] = cv::Mat::zeros(H0, W0, CV_32FC1);
     cv::Mat count = cv::Mat::zeros(H0, W0, CV_32FC1);
 
+    // 每侧内缩 halo/2（halo 是四边合计宽度；奇数时后侧多 1 像素，两侧加起来正好 halo）
+    const int pad_lo = halo / 2;
+    const int pad_hi = halo - halo / 2;
+
     for (int y : ys) {
         for (int x : xs) {
-            const cv::Rect roi(x, y, win_w, win_h);
+            // 某轴比窗口小时窗口会越界：先裁交集再补黑到窗口尺寸
+            const cv::Mat win = extract_window(bgr, x, y, win_w, win_h);
             const float* p = nullptr;
-            if (!backend.forward(bgr(roi), &p, err)) return false;
+            if (!backend.forward(win, &p, err)) return false;
 
-            // 有效区 = 窗口中心去掉一圈 halo，贴图边界裁剪
-            cv::Rect valid(x + halo, y + halo, win_w - 2 * halo, win_h - 2 * halo);
+            // 有效区：halo 只在有相邻窗口的那侧收，贴图边那侧收到窗口边缘
+            const int lo_x = (x <= 0) ? 0 : pad_lo;
+            const int hi_x = (x + win_w >= W0) ? win_w : win_w - pad_hi;
+            const int lo_y = (y <= 0) ? 0 : pad_lo;
+            const int hi_y = (y + win_h >= H0) ? win_h : win_h - pad_hi;
+
+            cv::Rect valid(x + lo_x, y + lo_y, hi_x - lo_x, hi_y - lo_y);
             valid &= cv::Rect(0, 0, W0, H0);
             if (valid.empty()) continue;
 
@@ -199,7 +240,7 @@ bool predict_with(Backend& backend, const cv::Mat& image,
         ushort* lr = label.ptr<ushort>(y);
         const float* cnt = count.ptr<float>(y);
         for (int x = 0; x < W0; ++x) {
-            if (cnt[x] <= 0.f) continue;   // 理论上 halo 以内不会漏覆盖
+            if (cnt[x] <= 0.f) continue;   // 步长已夹紧 + 边界不收 halo ⇒ 不应再有漏覆盖
             int   best = 0;
             float bestv = -1.f;
             for (int c = 0; c < C; ++c) {
@@ -246,12 +287,16 @@ bool Model::load(const std::string& xml_path, const std::string& device,
         }
         num_classes_ = static_cast<int>(out_shape[1]) - 1;   // 通道 0 = 背景
 
-        if (halo < 0 || 2 * halo >= std::min(input_w_, input_h_)) {
-            err = "Halo 非法：需要 0 <= halo < 窗口尺寸/2";
+        if (halo < 0 || halo >= std::min(input_w_, input_h_)) {
+            err = "Halo 非法：需要 0 <= halo < 窗口尺寸（halo 为四边合计宽度，每侧内缩 halo/2）";
             return false;
         }
         halo_   = halo;
-        stride_ = (stride > 0) ? stride : input_w_;
+        // 步长默认 512（capi 传入），上限 = 窗口减去 halo（有效区宽度）：再大相邻有效区
+        // 之间就会留缝、缝里没有任何窗口贡献 → 标签掉成背景。超限（或模型输入 < 512+halo）
+        // 时夹紧——回写字典的 'Stride' 必须与 predict 的真实生效值一致。
+        const int stride_cap = std::max(1, std::min(input_w_, input_h_) - halo);
+        stride_ = (stride > 0) ? std::min(stride, stride_cap) : stride_cap;
 
         class_names_ = ParseClassNames(xml_path);
         if (class_names_.empty()) {

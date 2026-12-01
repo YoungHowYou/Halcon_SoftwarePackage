@@ -213,7 +213,7 @@ int seg_openvino_load_model(SegDict dict, SegModel* model)
         if (rc != SEG_OK) return rc;
     }
 
-    int halo = 64, stride = 0;
+    int halo = 32, stride = 512;
     GetInt(d, SEG_DICT_HALO, halo);
     GetInt(d, SEG_DICT_STRIDE, stride);
 
@@ -314,7 +314,7 @@ int seg_trt_load_model(SegDict dict, SegTrtModel *model)
     if (!GetString(d, SEG_DICT_DEVICE, device))
         return Fail(SEG_ERR_DICT_KEY, "字典缺少 '使用设备'（TensorRT 用 'GPU' / 'GPU:0'）");
 
-    int halo = 64, stride = 0, rebuild = 0;
+    int halo = 32, stride = 512, rebuild = 0;
     GetInt(d, SEG_DICT_HALO, halo);
     GetInt(d, SEG_DICT_STRIDE, stride);
     GetInt(d, SEG_DICT_REBUILD, rebuild);

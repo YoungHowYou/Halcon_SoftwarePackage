@@ -12,18 +12,22 @@
 <l>set_dict_tuple (HD, '使用设备', 'CPU')</l>
 <l>semseg_load_model (HD, ModelHandle)</l>
 <l>get_dict_tuple (HD, 'Stride', Stride)</l>
-<l>if (Stride != 640)</l>
+<l>if (Stride != 512)</l>
 <l>    throw ('Stride 默认值异常: ' + Stride)</l>
 <l>endif</l>
 <c></c>
-<c>* 大图：Halo=64 有效区 512，stride=640 时有效区间有 128px 空隙，</c>
-<c>* 因此大图滑窗应显式给 Stride=480（重叠 160 > 2*halo=128，无缝覆盖）</c>
-<l>set_dict_tuple (HD, 'Stride', 480)</l>
+<c>* 默认 Halo=32（四边合计，每侧内缩 16）、Stride=512；Stride 上限 = 640 - 32 = 608，超限才夹紧</c>
+<c>* 显式给的步长超过「窗口 − Halo」会被夹紧到上限（640 → 608），</c>
+<c>* 否则相邻有效区之间会留缝，缝里没有窗口贡献、标签会掉成背景</c>
+<l>set_dict_tuple (HD, 'Stride', 640)</l>
 <l>semseg_load_model (HD, ModelHandleBig)</l>
-<l>get_dict_tuple (HD, 'Stride', Stride480)</l>
-<l>if (Stride480 != 480)</l>
-<l>    throw ('Stride 显式覆盖异常: ' + Stride480)</l>
+<l>get_dict_tuple (HD, 'Stride', StrideClamped)</l>
+<l>if (StrideClamped != 608)</l>
+<l>    throw ('Stride 上限夹紧异常: ' + StrideClamped)</l>
 <l>endif</l>
+<c></c>
+<c>* 需要更多重叠（拼接更平滑）就显式给更小的步长，如 480（相邻有效区重叠 32）</c>
+<c>* set_dict_tuple (HD, 'Stride', 480)</c>
 <c></c>
 <l>read_image (Image, 'C:/Users/haoyu.yang/Desktop/data/绵阳炘晧隐裂检测_20260704_full_project/images/00031cb6_a61d9839891040f185f36ec805b0ddb5.bmp')</l>
 <l>get_image_size (Image, IW, IH)</l>
