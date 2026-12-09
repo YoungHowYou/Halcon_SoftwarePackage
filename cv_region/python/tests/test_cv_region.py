@@ -451,6 +451,32 @@ def test_gray_feature_region_subset():
     assert r.gray_feature(img, 5, 5, "float32", "mean") == pytest.approx(9.0)
 
 
+def _median_of(vals, dtype, depth):
+    """单行 region 的 median，便于按 HALCON 口径断言。"""
+    r = Region()
+    r.runs = [(0, 0, len(vals) - 1)]
+    arr = np.array([vals], dtype=dtype)
+    return r.gray_feature(arr, len(vals), 1, depth, "median")
+
+
+def test_gray_feature_median_halcon():
+    # HALCON gray_features 的 median 非教科书定义（hrun 实测）：
+    #   n==1 取自身；n 偶数取中间两值平均；
+    #   n 奇数(>=3) 跳过正中间元素，取左右相邻两值平均；
+    #   整数图 round(x+0.5)，实数图保留小数。
+    assert _median_of([42], np.uint8, "uint8") == pytest.approx(42.0)            # n=1
+    assert _median_of([1, 2], np.uint8, "uint8") == pytest.approx(2.0)           # (1+2)/2=1.5->2
+    assert _median_of([10, 20], np.uint8, "uint8") == pytest.approx(15.0)        # 偶数平均
+    assert _median_of([1, 2, 3, 4], np.uint8, "uint8") == pytest.approx(3.0)     # 2.5->3
+    assert _median_of([-20, 10], np.int16, "int16") == pytest.approx(-5.0)       # 负数偶数
+    # 奇数跳中间：与 np.median 不同！
+    assert _median_of([1, 2, 3, 50, 100], np.uint8, "uint8") == pytest.approx(26.0)   # (2+50)/2
+    assert _median_of([1, 5, 9], np.uint8, "uint8") == pytest.approx(5.0)             # (1+9)/2
+    assert _median_of([1.0, 2.0, 100.0], np.float32, "float32") == pytest.approx(50.5)  # 实数不取整
+    assert np.median([1, 2, 3, 50, 100]) == pytest.approx(3.0)  # 对照：教科书口径
+
+
+
 # ---------------------------------------------------------------------------
 # region <-> 图像 / mask
 # ---------------------------------------------------------------------------
