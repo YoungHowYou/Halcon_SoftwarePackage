@@ -449,7 +449,11 @@ enum CvrGrayDepth {
 //   area      = Σ g                    （灰度体积，同 HALCON area_center_gray）
 //   row/column= Σ r·g / Σ g, Σ c·g / Σ g（灰度重心）
 //   mean      = Σ g / F；deviation = sqrt(Σ (g-mean)^2 / F)   （F = 区域像素数）
-//   min/max   = 区域内灰度极值；median ↔ min_max_gray(Percent=50)
+//   min/max   = 区域内灰度极值
+//   median    = 同 HALCON gray_features 的 'median'（hrun 实测口径）：
+//               n 偶数取中间两值平均；n 奇数(>=3) **跳过正中间元素**、
+//               取左右相邻两值的平均；n==1 取自身。整数图 round(x+0.5)，
+//               实数图保留小数。整数小跨度走精确桶直方图，否则 nth_element。
 // 区域按图像尺寸裁剪；runs 需按 (r, cb) 有序（构造时保证）。
 bool cvr_gray_feature(const CvrRegion& r, const void* gray, int width, int height,
                       CvrGrayDepth depth, const std::string& name, double& value);

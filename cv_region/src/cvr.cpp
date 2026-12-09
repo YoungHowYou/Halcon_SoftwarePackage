@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <numeric>
+#include <type_traits>
 #include <unordered_map>
 #include <map>
 #include <stack>
@@ -3276,8 +3277,18 @@ void gray_scan(const CvrRegion& r, const T* px, int width, int height, GrayAcc& 
     }
 }
 
-// median：等价 min_max_gray(Percent=50) —— 直方图上累计超过一半像素处的灰度。
-// 整数类型且范围可枚举时用 1:1 精确桶，否则 256 桶（同 HALCON gray_histo 默认）。
+// median：与 HALCON gray_features 的 'median' 完全一致（2026-12-09 hrun 探针实测）。
+// 设排序后像素为 s[0..n-1]（0 基），HALCON 的规则是：
+//   n == 1     : s[0]
+//   n 偶数     : (s[n/2-1] + s[n/2]) / 2            —— 经典两中值平均
+//   n 奇数(>=3): (s[(n-1)/2-1] + s[(n-1)/2+1]) / 2  —— **跳过正中间元素**，
+//                取左右相邻两个的平均！（[1,2,3,50,100] -> (2+50)/2=26，
+//                [1,2,100] -> 50.5；byte/real 图行为一致）
+//   整数图再 round(x+0.5)（.5 进位）；实数图保留小数。
+// 两条路径：
+//   1) 整数图且灰度跨度可枚举（<=65535）：精确桶直方图，O(F + span)；
+//   2) 实数图或大跨度：收集像素值 + std::nth_element，O(F)。
+// 注意不能用 gray_histo 式 256 桶近似——HALCON 对 real 图也返回精确值。
 template <class T>
 double gray_hist_median(const CvrRegion& r, const T* px, int width, int height,
                         const GrayAcc& a)
@@ -3286,11 +3297,48 @@ double gray_hist_median(const CvrRegion& r, const T* px, int width, int height,
     const double span = a.gmax - a.gmin;
     if (!(span > 0.0)) return a.gmin;
 
-    const bool exact = (span <= 65535.0) && (span == std::floor(span)) &&
-                       (std::floor(a.gmin) == a.gmin);
-    const int nbins = exact ? (int)span + 1 : 256;
-    std::vector<int64_t> hist((size_t)nbins, 0);
+    // 直方图精确桶只对**整数像素类型**安全：实数图的值即使碰巧
+    // gmin/span 都是整数（如域外 0 像素把 gmin 拉到 0），中间值仍是非整数，
+    // 会被 (int) 截断出错（实测案例：(1627.6+1630.0)/2 被算成 (1627+1630)/2）。
+    const bool is_int = !std::is_floating_point<T>::value;
+    const bool exact = is_int && (span <= 65535.0);
 
+    // HALCON 需要的两个顺序统计量的 0 基 rank
+    const int64_t n = a.n;
+    int64_t r1, r2;
+    if (n == 1)          { r1 = 0;              r2 = 0; }
+    else if (n % 2 == 0) { r1 = n / 2 - 1;      r2 = n / 2; }
+    else                 { r1 = (n - 1) / 2 - 1; r2 = (n - 1) / 2 + 1; }
+
+    // ---- 路径 2：实数 / 大跨度整数，nth_element 精确取两个 rank ----
+    if (!exact) {
+        std::vector<double> vals;
+        vals.reserve((size_t)a.n);
+        const size_t m = r.runs.size();
+        for (size_t i = 0; i < m; ++i) {
+            const CvrRun& rr = r.runs[i];
+            if (rr.r < 0 || rr.r >= height) continue;
+            const T* line = px + (size_t)rr.r * (size_t)width;
+            CvrCoord cb = rr.cb < 0 ? 0 : rr.cb;
+            CvrCoord ce = rr.ce >= width ? (CvrCoord)(width - 1) : rr.ce;
+            for (CvrCoord c = cb; c <= ce; ++c)
+                vals.push_back((double)line[c]);
+        }
+        const size_t nv = vals.size();
+        if (nv == 0) return 0.0;
+        // 先取大 rank（vals[r2]），再在前缀 [0, r2) 内取小 rank（vals[r1]）
+        std::nth_element(vals.begin(), vals.begin() + (ptrdiff_t)r2, vals.end());
+        const double hi = vals[(size_t)r2];
+        if (r1 == r2) return hi;
+        std::nth_element(vals.begin(), vals.begin() + (ptrdiff_t)r1,
+                         vals.begin() + (ptrdiff_t)r2);
+        const double med = (vals[(size_t)r1] + hi) * 0.5;
+        return is_int ? std::floor(med + 0.5) : med;   // 整数图 round(x+0.5)
+    }
+
+    // ---- 路径 1：精确桶直方图，一次扫描取两个 rank 的值 ----
+    const int nbins = (int)span + 1;
+    std::vector<int64_t> hist((size_t)nbins, 0);
     const size_t m = r.runs.size();
     for (size_t i = 0; i < m; ++i) {
         const CvrRun& rr = r.runs[i];
@@ -3299,25 +3347,24 @@ double gray_hist_median(const CvrRegion& r, const T* px, int width, int height,
         CvrCoord cb = rr.cb < 0 ? 0 : rr.cb;
         CvrCoord ce = rr.ce >= width ? (CvrCoord)(width - 1) : rr.ce;
         for (CvrCoord c = cb; c <= ce; ++c) {
-            const double g = (double)line[c];
-            int b = exact ? (int)(g - a.gmin)
-                          : (int)((g - a.gmin) * (double)(nbins - 1) / span);
+            int b = (int)((double)line[c] - a.gmin);
             if (b < 0) b = 0;
             if (b >= nbins) b = nbins - 1;
             hist[(size_t)b]++;
         }
     }
 
-    const int64_t half = a.n / 2;
+    double v1 = a.gmin, v2 = a.gmin;
     int64_t cum = 0;
+    bool got1 = false;
     for (int b = 0; b < nbins; ++b) {
         cum += hist[(size_t)b];
-        if (cum > half) {
-            return exact ? (a.gmin + (double)b)
-                         : (a.gmin + span * (double)b / (double)(nbins - 1));
-        }
+        // rank k 的值 = 首个使 cum > k 的桶
+        if (!got1 && cum > r1) { v1 = a.gmin + (double)b; got1 = true; }
+        if (got1 && cum > r2)  { v2 = a.gmin + (double)b; break; }
     }
-    return a.gmax;
+    if (r1 == r2) return v1;
+    return std::floor((v1 + v2) * 0.5 + 0.5);   // 整数图 round(x+0.5)
 }
 
 // 按运行时 depth 分派到具体像素类型
