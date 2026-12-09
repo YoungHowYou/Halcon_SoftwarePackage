@@ -2961,6 +2961,7 @@ hrun -v examples\cv_region.hdev      # 跑通即部署成功（退出码 0）
 | 0xC0FFEE20 | 海康相机 | 已占用 |
 | 0xC0FFEE30 | 海康采集卡 | 已占用 |
 | 0xC0FFEE31 | 埃克采集卡 | 已占用 |
+| 0xC0FFEE32 | Vimba 相机（Halcon_Vimba，`source/Halcon_Vimba.cpp`） | 已占用（2026-12-09） |
 | 0xC0FFEE40 | sqlite | 已占用（Halcon_Def.h） |
 | 0xC0FFEE50 | UI（IUP） | 已占用 |
 | 0xC0FFEE60 | BV相机 | 已占用 |
